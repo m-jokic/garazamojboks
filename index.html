@@ -224,7 +224,8 @@
     };
 
     function loadMqttLibrary() {
-      document.getElementById('deviceIdDisplay').textContent = 'ID: ' + lockedDeviceId;
+      const shortDisplayId = lockedDeviceId.split('-').slice(0, 2).join('-');
+      document.getElementById('deviceIdDisplay').textContent = 'ID: ' + shortDisplayId;
 
       const s = document.createElement('script');
       s.src = 'https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js';
