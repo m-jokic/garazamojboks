@@ -37,7 +37,7 @@
       display: flex;
       justify-content: center;
       gap: 8px;
-      margin-bottom: 20px;
+      margin-bottom: 24px;
       flex-wrap: wrap;
     }
     .status-badge {
@@ -50,10 +50,10 @@
     }
     .connected { background: #1b4332; color: #52b788; }
     .error { background: #4a151b; color: #ff758f; }
-    .relay-state {
+    .card-title {
       font-size: 22px;
       font-weight: bold;
-      margin: 15px 0 25px 0;
+      margin: 0 0 10px 0;
     }
     label {
       display: block;
@@ -90,14 +90,20 @@
       background-color: #2563eb;
       color: white;
       transition: background 0.2s, transform 0.1s;
+      -webkit-tap-highlight-color: transparent;
     }
     button:active { transform: scale(0.97); }
     button:disabled { background-color: #444; color: #888; cursor: not-allowed; }
-    .active-on { background-color: #16a34a; }
+    button.btn-sending { background-color: #d97706; color: #fff; }
+    button.btn-success { background-color: #16a34a; color: #fff; }
+    button.btn-fail { background-color: #dc2626; color: #fff; }
     .device-footer {
-      margin-top: 20px;
-      font-size: 11px;
-      color: #666;
+      position: fixed;
+      bottom: 8px;
+      right: 12px;
+      font-size: 9px;
+      color: #555;
+      pointer-events: none;
     }
     .hint-text {
       font-size: 13px;
@@ -117,7 +123,7 @@
 <body>
 
   <div id="setupCard" class="card hidden">
-    <div class="relay-state" style="margin-top: 0; margin-bottom: 10px;">Registracija uređaja</div>
+    <div class="card-title">Registracija uređaja</div>
     <div class="hint-text">
       Podaci se trajno vezuju za ovaj telefon i kasnije se ne mogu menjati.
     </div>
@@ -135,11 +141,11 @@
       <div id="connStatus" class="status-badge">Server: Učitavanje...</div>
       <div id="devStatus" class="status-badge">Uređaj: Čekam...</div>
     </div>
-    <div id="relayState" class="relay-state">Status: Nepoznato</div>
-    <button id="toggleBtn" disabled onclick="sendCommand()">UKLJUČI / ISKLJUČI</button>
+    <button id="toggleBtn" disabled onclick="sendCommand()">OTVORI / ZATVORI</button>
     <div id="debugMsg"></div>
-    <div id="deviceIdDisplay" class="device-footer"></div>
   </div>
+
+  <div id="deviceIdDisplay" class="device-footer"></div>
 
   <script>
     let token = localStorage.getItem('flespi_stanar_token');
@@ -168,6 +174,7 @@
       controlCard.classList.remove('hidden');
       loadMqttLibrary();
     }
+
     function sanitizeText(str) {
       return str
         .replace(/č|ć/gi, 'c')
@@ -216,7 +223,7 @@
       document.getElementById('deviceIdDisplay').textContent = 'ID: ' + lockedDeviceId;
 
       const s = document.createElement('script');
-      s.src = 'https://' + 'cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js';
+      s.src = 'https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js';
       s.onload = startApp;
       s.onerror = () => {
         const connEl = document.getElementById('connStatus');
@@ -230,10 +237,10 @@
     function startApp() {
       const connEl = document.getElementById('connStatus');
       const devEl = document.getElementById('devStatus');
-      const stateEl = document.getElementById('relayState');
       const btnEl = document.getElementById('toggleBtn');
       const debugEl = document.getElementById('debugMsg');
 
+      const DEFAULT_BTN_TEXT = 'OTVORI / ZATVORI';
       connEl.textContent = 'Server: Povezivanje...';
 
       const TOPIC_CMD = 'garaza/nasa/shelly/command/switch:0';
@@ -242,6 +249,15 @@
       const TOPIC_LOG = 'garaza/nasa/log';
 
       let serverOk = false;
+      let awaitingAck = false;
+      let ackTimeout = null;
+      let resetBtnTimeout = null;
+
+      function resetButton() {
+        btnEl.className = '';
+        btnEl.textContent = DEFAULT_BTN_TEXT;
+        btnEl.disabled = !serverOk;
+      }
 
       if (!token) {
         connEl.textContent = 'Nedostaje token';
@@ -250,7 +266,7 @@
         return;
       }
 
-      const client = mqtt.connect('wss://' + 'mqtt.flespi.io', {
+      const client = mqtt.connect('wss://mqtt.flespi.io', {
         username: token,
         password: '',
         clientId: lockedDeviceId,
@@ -301,26 +317,49 @@
           }
         }
 
-        if (topic === TOPIC_STATUS) {
+        if (topic === TOPIC_STATUS && awaitingAck) {
           try {
             const data = JSON.parse(payload);
             if (data.output === true) {
-              stateEl.textContent = 'Status: UKLJUČENO';
-              btnEl.classList.add('active-on');
-            } else {
-              stateEl.textContent = 'Status: ISKLJUČENO';
-              btnEl.classList.remove('active-on');
+              awaitingAck = false;
+              clearTimeout(ackTimeout);
+              clearTimeout(resetBtnTimeout);
+
+              btnEl.className = 'btn-success';
+              btnEl.textContent = 'UREĐAJ PRIMIO ✓';
+
+              resetBtnTimeout = setTimeout(resetButton, 2000);
             }
-          } catch (e) {
-            debugEl.textContent = 'JSON greška: ' + e.message;
-          }
+          } catch (e) {}
         }
       });
 
       window.sendCommand = function() {
-        client.publish(TOPIC_CMD, 'toggle', {}, (err) => {
+        if (awaitingAck) return;
+
+        clearTimeout(ackTimeout);
+        clearTimeout(resetBtnTimeout);
+        awaitingAck = true;
+
+        btnEl.disabled = true;
+        btnEl.className = 'btn-sending';
+        btnEl.textContent = 'SLANJE...';
+
+        ackTimeout = setTimeout(() => {
+          if (awaitingAck) {
+            awaitingAck = false;
+            btnEl.className = 'btn-fail';
+            btnEl.textContent = 'UREĐAJ NE ODGOVARA';
+            resetBtnTimeout = setTimeout(resetButton, 2500);
+          }
+        }, 3000);
+
+        client.publish(TOPIC_CMD, 'on', {}, (err) => {
           if (err) {
+            awaitingAck = false;
+            clearTimeout(ackTimeout);
             debugEl.textContent = 'Greška slanja: ' + err.message;
+            resetButton();
           } else {
             client.publish(TOPIC_LOG, stanOznaka + ' | ' + lockedDeviceId);
           }
