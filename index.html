@@ -122,6 +122,13 @@
 </head>
 <body>
 
+  <div id="deniedCard" class="card hidden">
+    <div class="card-title" style="color: #ff758f;">Nemate pravo pristupa</div>
+    <div class="hint-text" style="margin-bottom: 0;">
+      Ovaj uređaj nema validan pristupni ključ. Otvorite stranicu preko ispravnog linka koji ste dobili.
+    </div>
+  </div>
+
   <div id="setupCard" class="card hidden">
     <div class="card-title">Registracija uređaja</div>
     <div class="hint-text">
@@ -148,8 +155,13 @@
   <div id="deviceIdDisplay" class="device-footer"></div>
 
   <script>
+    function isValidGm(val) {
+      if (!val) return false;
+      return /^(0[1-9]|1[0-9]|2[0-5])$/.test(val);
+    }
+
     let token = localStorage.getItem('flespi_stanar_token');
-    let stanOznaka = localStorage.getItem('flespi_stan_oznaka') || 'nepoznat';
+    let gmOznaka = localStorage.getItem('flespi_gm_oznaka');
 
     if (window.location.hash.length > 1) {
       const hashParams = new URLSearchParams(window.location.hash.substring(1));
@@ -157,18 +169,27 @@
         token = hashParams.get('token').trim();
         localStorage.setItem('flespi_stanar_token', token);
       }
-      if (hashParams.get('stan')) {
-        stanOznaka = hashParams.get('stan').trim();
-        localStorage.setItem('flespi_stan_oznaka', stanOznaka);
+      if (hashParams.get('gm')) {
+        const rawGm = hashParams.get('gm').trim();
+        if (isValidGm(rawGm)) {
+          gmOznaka = rawGm;
+          localStorage.setItem('flespi_gm_oznaka', gmOznaka);
+        } else {
+          gmOznaka = null;
+          localStorage.removeItem('flespi_gm_oznaka');
+        }
       }
       history.replaceState(null, null, window.location.pathname);
     }
 
+    const deniedCard = document.getElementById('deniedCard');
     const setupCard = document.getElementById('setupCard');
     const controlCard = document.getElementById('controlCard');
     let lockedDeviceId = localStorage.getItem('flespi_locked_client_v2');
 
-    if (!lockedDeviceId) {
+    if (!token || !isValidGm(gmOznaka)) {
+      deniedCard.classList.remove('hidden');
+    } else if (!lockedDeviceId) {
       setupCard.classList.remove('hidden');
     } else {
       controlCard.classList.remove('hidden');
@@ -219,7 +240,7 @@
     };
 
     function loadMqttLibrary() {
-      document.getElementById('stanHeader').textContent = 'Garaža • ' + stanOznaka;
+      document.getElementById('stanHeader').textContent = 'Garaža • GM ' + gmOznaka;
       document.getElementById('deviceIdDisplay').textContent = 'ID: ' + lockedDeviceId;
 
       const s = document.createElement('script');
@@ -257,13 +278,6 @@
         btnEl.className = '';
         btnEl.textContent = DEFAULT_BTN_TEXT;
         btnEl.disabled = !serverOk;
-      }
-
-      if (!token) {
-        connEl.textContent = 'Nedostaje token';
-        connEl.className = 'status-badge error';
-        debugEl.textContent = 'Otvori link sa #token=TVOJ_TOKEN&stan=box3 na kraju.';
-        return;
       }
 
       const client = mqtt.connect('wss://mqtt.flespi.io', {
@@ -361,7 +375,7 @@
             debugEl.textContent = 'Greška slanja: ' + err.message;
             resetButton();
           } else {
-            client.publish(TOPIC_LOG, stanOznaka + ' | ' + lockedDeviceId);
+            client.publish(TOPIC_LOG, 'GM' + gmOznaka + ' | ' + lockedDeviceId);
           }
         });
       };
