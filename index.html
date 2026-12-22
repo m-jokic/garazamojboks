@@ -26,30 +26,27 @@
       max-width: 340px;
     }
     .stan-title {
-      font-size: 14px;
+      font-size: 18px;
       text-transform: uppercase;
       letter-spacing: 1px;
       color: #60a5fa;
-      margin-bottom: 12px;
+      margin-bottom: 24px;
       font-weight: bold;
     }
     .badges {
       display: flex;
       justify-content: center;
-      gap: 8px;
-      margin-bottom: 24px;
+      gap: 16px;
+      margin-top: 18px;
       flex-wrap: wrap;
     }
     .status-badge {
-      padding: 6px 12px;
-      border-radius: 20px;
-      font-size: 13px;
+      font-size: 12px;
       font-weight: 600;
-      background: #333;
-      color: #aaa;
+      color: #888;
     }
-    .connected { background: #1b4332; color: #52b788; }
-    .error { background: #4a151b; color: #ff758f; }
+    .connected { color: #52b788; }
+    .error { color: #ff758f; }
     .card-title {
       font-size: 22px;
       font-weight: bold;
@@ -144,11 +141,11 @@
 
   <div id="controlCard" class="card hidden">
     <div class="stan-title">Garaža</div>
+    <button id="toggleBtn" disabled onclick="sendCommand()">POKRENUTI / ZAUSTAVITI</button>
     <div class="badges">
       <div id="connStatus" class="status-badge">Server: Učitavanje...</div>
       <div id="devStatus" class="status-badge">Uređaj: Čekam...</div>
     </div>
-    <button id="toggleBtn" disabled onclick="sendCommand()">OTVORI / ZATVORI</button>
     <div id="debugMsg"></div>
   </div>
 
@@ -245,7 +242,7 @@
       const btnEl = document.getElementById('toggleBtn');
       const debugEl = document.getElementById('debugMsg');
 
-      const DEFAULT_BTN_TEXT = 'OTVORI / ZATVORI';
+      const DEFAULT_BTN_TEXT = 'POKRENUTI / ZAUSTAVITI';
       connEl.textContent = 'Server: Povezivanje...';
 
       const TOPIC_CMD = 'garaza/nasa/shelly/command/switch:0';
