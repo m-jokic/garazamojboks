@@ -19,7 +19,7 @@
     }
     .card {
       background: #1e1e1e;
-      padding: 40px 32px 24px 32px;
+      padding: 40px 32px 18px 32px;
       border-radius: 20px;
       box-shadow: 0 8px 24px rgba(0,0,0,0.4);
       width: 90%;
@@ -27,18 +27,19 @@
       box-sizing: border-box;
     }
     .stan-title {
-      font-size: 18px;
+      font-size: 22px;
       text-transform: uppercase;
-      letter-spacing: 1px;
+      letter-spacing: 5px;
+      padding-left: 5px;
       color: #60a5fa;
-      margin-bottom: 32px;
+      margin-bottom: 34px;
       font-weight: bold;
     }
     .badges {
       display: flex;
       justify-content: center;
-      gap: 18px;
-      margin-top: 44px;
+      gap: 20px;
+      margin-top: 64px;
       flex-wrap: wrap;
     }
     .status-badge {
@@ -90,11 +91,16 @@
       transition: background 0.2s, transform 0.1s;
       -webkit-tap-highlight-color: transparent;
     }
-    button:active { transform: scale(0.97); }
-    button:disabled { background-color: #444; color: #888; cursor: not-allowed; }
-    button.btn-sending { background-color: #d97706; color: #fff; }
-    button.btn-success { background-color: #16a34a; color: #fff; }
-    button.btn-fail { background-color: #dc2626; color: #fff; }
+    button:active:not(:disabled) { transform: scale(0.97); }
+    button:disabled {
+      background-color: #3a3a3a;
+      color: #888888;
+      cursor: not-allowed;
+      pointer-events: none;
+    }
+    button.btn-sending { background-color: #d97706 !important; color: #fff !important; }
+    button.btn-success { background-color: #16a34a !important; color: #fff !important; }
+    button.btn-fail { background-color: #dc2626 !important; color: #fff !important; }
     .device-footer {
       position: fixed;
       bottom: 8px;
@@ -142,7 +148,7 @@
 
   <div id="controlCard" class="card hidden">
     <div class="stan-title">Garaža</div>
-    <button id="toggleBtn" disabled onclick="sendCommand()">POKRENUTI / ZAUSTAVITI</button>
+    <button id="toggleBtn" disabled onclick="sendCommand()">NEDOSTUPNO</button>
     <div class="badges">
       <div id="connStatus" class="status-badge">Server: Učitavanje...</div>
       <div id="devStatus" class="status-badge">Uređaj: Čekam...</div>
@@ -244,6 +250,7 @@
       const debugEl = document.getElementById('debugMsg');
 
       const DEFAULT_BTN_TEXT = 'POKRENUTI / ZAUSTAVITI';
+      const UNAVAILABLE_BTN_TEXT = 'NEDOSTUPNO';
       connEl.textContent = 'Server: Povezivanje...';
 
       const TOPIC_CMD = 'garaza/nasa/shelly/command/switch:0';
@@ -252,14 +259,25 @@
       const TOPIC_LOG = 'garaza/nasa/log';
 
       let serverOk = false;
+      let deviceOk = false;
       let awaitingAck = false;
       let ackTimeout = null;
       let resetBtnTimeout = null;
 
+      function updateButtonAvailability() {
+        if (!awaitingAck) {
+          const isReady = serverOk && deviceOk;
+          btnEl.disabled = !isReady;
+          btnEl.className = '';
+          btnEl.textContent = isReady ? DEFAULT_BTN_TEXT : UNAVAILABLE_BTN_TEXT;
+        }
+      }
+
       function resetButton() {
+        const isReady = serverOk && deviceOk;
         btnEl.className = '';
-        btnEl.textContent = DEFAULT_BTN_TEXT;
-        btnEl.disabled = !serverOk;
+        btnEl.disabled = !isReady;
+        btnEl.textContent = isReady ? DEFAULT_BTN_TEXT : UNAVAILABLE_BTN_TEXT;
       }
 
       const client = mqtt.connect('wss://mqtt.flespi.io', {
@@ -274,30 +292,33 @@
         serverOk = true;
         connEl.textContent = 'Server: OK';
         connEl.className = 'status-badge connected';
-        btnEl.disabled = false;
         debugEl.textContent = '';
+        updateButtonAvailability();
         client.subscribe([TOPIC_STATUS, TOPIC_ONLINE], (err) => {
           if (err) debugEl.textContent = 'Greška pretplate: ' + err.message;
         });
       });
 
+      client.on('offline', () => {
+        serverOk = false;
+        connEl.textContent = 'Server: Offline';
+        connEl.className = 'status-badge error';
+        updateButtonAvailability();
+      });
+
       client.on('error', (err) => {
         serverOk = false;
-        btnEl.disabled = true;
         connEl.textContent = 'Greška konekcije';
         connEl.className = 'status-badge error';
         debugEl.textContent = 'MQTT greška: ' + (err ? err.message : 'Nepoznato');
+        updateButtonAvailability();
       });
 
       client.on('close', () => {
-        if (!serverOk) {
-          btnEl.disabled = true;
-          connEl.textContent = 'Veza odbijena';
-          connEl.className = 'status-badge error';
-          if (!debugEl.textContent) {
-            debugEl.textContent = 'Server je odbio vezu (proveri token).';
-          }
-        }
+        serverOk = false;
+        connEl.textContent = 'Veza prekinuta';
+        connEl.className = 'status-badge error';
+        updateButtonAvailability();
       });
 
       client.on('message', (topic, message) => {
@@ -305,12 +326,15 @@
 
         if (topic === TOPIC_ONLINE) {
           if (payload === 'true') {
+            deviceOk = true;
             devEl.textContent = 'Uređaj: Online';
             devEl.className = 'status-badge connected';
           } else {
+            deviceOk = false;
             devEl.textContent = 'Uređaj: Offline';
             devEl.className = 'status-badge error';
           }
+          updateButtonAvailability();
         }
 
         if (topic === TOPIC_STATUS && awaitingAck) {
@@ -331,7 +355,7 @@
       });
 
       window.sendCommand = function() {
-        if (awaitingAck) return;
+        if (awaitingAck || !serverOk || !deviceOk) return;
 
         clearTimeout(ackTimeout);
         clearTimeout(resetBtnTimeout);
