@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Naša garaža</title>
+  <title>Garaža Box</title>
   <style>
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -147,7 +147,7 @@
   </div>
 
   <div id="controlCard" class="card hidden">
-    <div class="stan-title">NAŠA GARAŽA</div>
+    <div class="stan-title">Garaža</div>
     <button id="toggleBtn" disabled onclick="sendCommand()">NEDOSTUPNO</button>
     <div class="badges">
       <div id="connStatus" class="status-badge">Server: Učitavanje...</div>
@@ -159,13 +159,17 @@
   <!-- <div id="deviceIdDisplay" class="device-footer"></div> -->
 
   <script>
-    let token = localStorage.getItem('flespi_stanar_token');
+    const STORAGE_PREFIX = window.location.pathname;
+    const TOKEN_KEY = STORAGE_PREFIX + '_flespi_token';
+    const DEVICE_ID_KEY = STORAGE_PREFIX + '_flespi_client_id';
+
+    let token = localStorage.getItem(TOKEN_KEY);
 
     if (window.location.hash.length > 1) {
       const hashParams = new URLSearchParams(window.location.hash.substring(1));
       if (hashParams.get('token')) {
         token = hashParams.get('token').trim();
-        localStorage.setItem('flespi_stanar_token', token);
+        localStorage.setItem(TOKEN_KEY, token);
       }
       history.replaceState(null, null, window.location.pathname);
     }
@@ -173,7 +177,7 @@
     const noAccessCard = document.getElementById('noAccessCard');
     const setupCard = document.getElementById('setupCard');
     const controlCard = document.getElementById('controlCard');
-    let lockedDeviceId = localStorage.getItem('flespi_locked_client_v2');
+    let lockedDeviceId = localStorage.getItem(DEVICE_ID_KEY);
 
     if (!token) {
       noAccessCard.classList.remove('hidden');
@@ -220,7 +224,7 @@
 
       const rand = Math.random().toString(36).substring(2, 6);
       lockedDeviceId = cleanUser + '-' + cleanDevice + '-' + os + '-' + rand;
-      localStorage.setItem('flespi_locked_client_v2', lockedDeviceId);
+      localStorage.setItem(DEVICE_ID_KEY, lockedDeviceId);
 
       setupCard.classList.add('hidden');
       controlCard.classList.remove('hidden');
