@@ -256,6 +256,7 @@
       let ackTimeout = null;
       let resetBtnTimeout = null;
       let klikSeq = 0;
+      let lastHiddenAt = 0;
 
       function updateButtonAvailability() {
         if (!awaitingAck && !resetBtnTimeout) {
@@ -293,7 +294,7 @@
         }, 1000);
       }
 
-      const client = mqtt.connect('wss://mqtt.flespi.io', {
+      const client = mqtt.connect('wss://mqtt.flespi.io:443', {
         username: token,
         password: '',
         clientId: lockedDeviceId,
@@ -332,14 +333,19 @@
       window.addEventListener('online', () => {
         connEl.textContent = 'Server: Povezivanje...';
         connEl.className = 'status-badge';
-        if (!client.connected) client.reconnect();
+        client.reconnect();
       });
 
       document.addEventListener('visibilitychange', () => {
-        if (!document.hidden && navigator.onLine && !client.connected) {
-          connEl.textContent = 'Server: Povezivanje...';
-          connEl.className = 'status-badge';
-          client.reconnect();
+        if (document.hidden) {
+          lastHiddenAt = Date.now();
+        } else if (navigator.onLine) {
+          const spavaoDugo = lastHiddenAt > 0 && (Date.now() - lastHiddenAt > 30000);
+          if (!client.connected || spavaoDugo) {
+            setDisconnectedState('Server: Povezivanje...');
+            connEl.className = 'status-badge';
+            client.reconnect();
+          }
         }
       });
 
@@ -362,7 +368,7 @@
         if (topic === TOPIC_STATUS && awaitingAck) {
           try {
             const data = JSON.parse(payload);
-            if (typeof data.output === 'boolean') {
+            if (data.output === true) {
               potvrdiPrijem(klikSeq);
             }
           } catch (e) {}
