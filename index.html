@@ -224,13 +224,19 @@
 
     function loadMqttLibrary() {
       const s = document.createElement('script');
-      s.src = 'https://' + 'cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js';
+      s.src = 'https://' + 'https://unpkg.com';
       s.onload = startApp;
       s.onerror = () => {
-        const connEl = document.getElementById('connStatus');
-        connEl.textContent = 'Greška skripte';
-        connEl.className = 'status-badge error';
-        document.getElementById('debugMsg').textContent = 'Nije uspelo učitavanje MQTT.js biblioteke.';
+        const s2 = document.createElement('script');
+        s2.src = 'https://' + 'cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js';
+        s2.onload = startApp;
+        s2.onerror = () => {
+          const connEl = document.getElementById('connStatus');
+          connEl.textContent = 'Greška skripte';
+          connEl.className = 'status-badge error';
+          document.getElementById('debugMsg').textContent = 'Nije uspelo učitavanje MQTT.js biblioteke.';
+        };
+        document.head.appendChild(s2);
       };
       document.head.appendChild(s);
     }
@@ -256,7 +262,6 @@
       let ackTimeout = null;
       let resetBtnTimeout = null;
       let klikSeq = 0;
-      let lastHiddenAt = 0;
 
       function updateButtonAvailability() {
         if (!awaitingAck && !resetBtnTimeout) {
@@ -294,13 +299,12 @@
         }, 1000);
       }
 
-      const client = mqtt.connect('wss://mqtt.flespi.io:443', {
+      const client = mqtt.connect('wss://mqtt.flespi.io', {
         username: token,
         password: '',
         clientId: lockedDeviceId,
         clean: true,
-        connectTimeout: 8000,
-        reconnectPeriod: 1500
+        connectTimeout: 10000
       });
 
       client.on('connect', () => {
@@ -331,22 +335,7 @@
       });
 
       window.addEventListener('online', () => {
-        connEl.textContent = 'Server: Povezivanje...';
-        connEl.className = 'status-badge';
-        client.reconnect();
-      });
-
-      document.addEventListener('visibilitychange', () => {
-        if (document.hidden) {
-          lastHiddenAt = Date.now();
-        } else if (navigator.onLine) {
-          const spavaoDugo = lastHiddenAt > 0 && (Date.now() - lastHiddenAt > 30000);
-          if (!client.connected || spavaoDugo) {
-            setDisconnectedState('Server: Povezivanje...');
-            connEl.className = 'status-badge';
-            client.reconnect();
-          }
-        }
+        if (!client.connected) client.reconnect();
       });
 
       client.on('message', (topic, message) => {
