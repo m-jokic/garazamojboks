@@ -385,7 +385,7 @@
           return;
         }
         serverOk = true;
-        connEl.textContent = 'Server: OK';
+        connEl.textContent = 'Server: Online';
         connEl.className = 'status-badge connected';
         Object.values(targets).forEach((t) => {
           if (!t.awaitingAck) t.debugEl.textContent = '';
