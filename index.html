@@ -356,7 +356,7 @@
         t.debugEl.textContent = '';
         t.btnEl.disabled = false;
         t.btnEl.className = 'btn-success';
-        t.btnEl.textContent = 'UREĐAJ PRIMIO ✓';
+        t.btnEl.textContent = 'RELEJ PRIMIO ✓';
 
         t.resetBtnTimeout = setTimeout(() => {
           t.resetBtnTimeout = null;
@@ -463,7 +463,7 @@
           t.btnEl.disabled = false;
           t.btnEl.className = 'btn-fail';
           t.btnEl.textContent = 'NIJE PROŠLO — POKUŠAJ PONOVO';
-          t.debugEl.textContent = 'Prethodni klik nije stigao do uređaja.';
+          t.debugEl.textContent = 'Prethodni klik nije stigao do releja.';
         }, 4500);
 
         client.publish(t.topicCmd, 'on', {}, (err) => {
