@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Garaža Monitor (Flespi)</title>
+  <title>Garaža Monitor</title>
   <style>
     * { box-sizing: border-box; }
     body {
@@ -14,75 +14,28 @@
       padding: 14px;
       max-width: 520px;
     }
-    .hdr {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 12px;
-      gap: 8px;
-    }
+    .hdr { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; gap: 8px; }
     h2 { margin: 0; font-size: 20px; }
-    .card {
-      background: #1e1e1e;
-      border-radius: 10px;
-      padding: 14px;
-      margin-bottom: 10px;
-      border-left: 5px solid #555;
-    }
+    .card { background: #1e1e1e; border-radius: 10px; padding: 14px; margin-bottom: 10px; border-left: 5px solid #555; }
     .card.ok { border-left-color: #28a745; }
     .card.warn { border-left-color: #d39e00; }
     .card.info { border-left-color: #00a8ff; }
     .card.err { border-left-color: #dc3545; }
-    .title-row {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 6px;
-    }
-    .badge {
-      font-size: 11px;
-      padding: 3px 7px;
-      border-radius: 4px;
-      background: #2c2c2c;
-      color: #bbb;
-    }
+    .title-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+    .badge { font-size: 11px; padding: 3px 7px; border-radius: 4px; background: #2c2c2c; color: #bbb; }
     .big { font-size: 18px; font-weight: bold; }
     .meta { font-size: 13px; color: #bbb; margin-top: 4px; line-height: 1.45; }
-    .btn {
-      background: #00a8ff;
-      color: #fff;
-      border: none;
-      padding: 8px 12px;
-      border-radius: 6px;
-      font-weight: bold;
-      font-size: 13px;
-      cursor: pointer;
-    }
+    .btn { background: #00a8ff; color: #fff; border: none; padding: 8px 12px; border-radius: 6px; font-weight: bold; font-size: 13px; cursor: pointer; }
     .btn.sec { background: #333; color: #ddd; }
     .btn.red { background: #dc3545; }
-    input {
-      width: 100%;
-      padding: 10px;
-      border-radius: 6px;
-      border: 1px solid #444;
-      background: #121212;
-      color: #fff;
-      font-size: 14px;
-      margin: 8px 0;
-    }
-    .log-item {
-      background: #1a1a1a;
-      border-bottom: 1px solid #2a2a2a;
-      padding: 8px 10px;
-      font-size: 12px;
-      line-height: 1.4;
-    }
+    input { width: 100%; padding: 10px; border-radius: 6px; border: 1px solid #444; background: #121212; color: #fff; font-size: 14px; margin: 8px 0; }
+    .log-item { background: #1a1a1a; border-bottom: 1px solid #2a2a2a; padding: 8px 10px; font-size: 12px; line-height: 1.4; }
     .log-item:first-child { border-top-left-radius: 8px; border-top-right-radius: 8px; }
     .log-item:last-child { border-bottom: none; border-bottom-left-radius: 8px; border-bottom-right-radius: 8px; }
     .tag-boks { color: #4dabf7; font-weight: bold; }
     .tag-kapija { color: #69db7c; font-weight: bold; }
     .time { color: #888; font-size: 11px; }
-    #errBox { color: #ff6b6b; font-size: 13px; margin-bottom: 10px; display: none; }
+    #errBox { color: #ff6b6b; font-size: 13px; margin-bottom: 10px; display: none; white-space: pre-wrap; }
   </style>
 </head>
 <body>
@@ -131,7 +84,6 @@
 <script>
   const CHANNEL_ID = "1497298";
   const STORAGE_KEY = "flespi_garaza_token";
-  let timer = null;
 
   function getToken() {
     return (localStorage.getItem(STORAGE_KEY) || "").trim();
@@ -139,16 +91,12 @@
 
   function toggleTokenBox(forceShow) {
     const box = document.getElementById("tokenBox");
-    if (forceShow === true) {
-      box.style.display = "block";
-    } else {
-      box.style.display = (box.style.display === "none") ? "block" : "none";
-    }
+    box.style.display = (forceShow === true || box.style.display === "none") ? "block" : "none";
     document.getElementById("tokenInput").value = getToken();
   }
 
   function saveToken() {
-    const val = document.getElementById("tokenInput").value.trim();
+    const val = document.getElementById("tokenInput").value.trim().replace(/^FlespiToken\s+/i, "");
     if (!val) return;
     localStorage.setItem(STORAGE_KEY, val);
     document.getElementById("tokenBox").style.display = "none";
@@ -183,13 +131,8 @@
 
   function showErr(msg) {
     const el = document.getElementById("errBox");
-    if (!msg) {
-      el.style.display = "none";
-      el.textContent = "";
-    } else {
-      el.style.display = "block";
-      el.textContent = msg;
-    }
+    el.style.display = msg ? "block" : "none";
+    el.textContent = msg || "";
   }
 
   function renderDevice(ident, item) {
@@ -228,16 +171,21 @@
     }
 
     showErr("");
+    const params = encodeURIComponent(JSON.stringify({ count: 30, reverse: true }));
+    const url = ["https:/", "flespi.io", "gw", "channels", CHANNEL_ID, "messages?data=" + params].join("/");
+
     try {
-      const params = encodeURIComponent(JSON.stringify({ count: 30, reverse: true }));
-      const url = "https://flespi.io" + CHANNEL_ID + "/messages?data=" + params;
       const res = await fetch(url, {
-        headers: { "Authorization": "FlespiToken " + token }
+        method: "GET",
+        headers: {
+          "Authorization": "FlespiToken " + token,
+          "Accept": "application/json"
+        }
       });
 
       if (!res.ok) {
         const txt = await res.text();
-        showErr("Flespi greška HTTP " + res.status + ": " + txt.substring(0, 140));
+        showErr("Flespi HTTP " + res.status + ":\n" + txt.substring(0, 180));
         return;
       }
 
@@ -268,12 +216,12 @@
       document.getElementById("logsList").innerHTML = html || "<div class='log-item'>Nema poruka.</div>";
       document.getElementById("lastSync").textContent = "Osveženo: " + new Date().toLocaleTimeString("sr-RS");
     } catch (e) {
-      showErr("Greška pri učitavanju: " + e.message);
+      showErr("Mrežna greška (" + e.message + ")\nURL: " + url);
     }
   }
 
   loadData();
-  timer = setInterval(loadData, 10000);
+  setInterval(loadData, 10000);
 </script>
 </body>
 </html>
