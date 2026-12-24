@@ -1,4 +1,4 @@
-<!-- MOJ BOKS -->
+<!-- MOJ BOKS + ZAJEDNIČKA GARAŽA (MQTT) -->
 <!DOCTYPE html>
 <html lang="sr">
 <head>
@@ -16,39 +16,60 @@
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      height: 100vh;
+      min-height: 100vh;
       margin: 0;
+      padding: 16px 0;
+      box-sizing: border-box;
       text-align: center;
     }
     .card {
       background: #1e1e1e;
-      padding: 24px 32px 24px 32px;
+      padding: 26px 28px 22px 28px;
       border-radius: 20px;
       box-shadow: 0 8px 24px rgba(0,0,0,0.4);
       width: 90%;
-      max-width: 380px;
+      max-width: 390px;
       box-sizing: border-box;
     }
+    .section-block {
+      margin-bottom: 10px;
+    }
+    .section-divider {
+      border: none;
+      border-top: 1px solid #2e2e2e;
+      margin: 24px 0 22px 0;
+    }
     .stan-title {
-      font-size: 22px;
+      font-size: 20px;
       text-transform: uppercase;
-      letter-spacing: 5px;
-      padding-left: 5px;
+      letter-spacing: 4px;
+      padding-left: 4px;
       color: #60a5fa;
-      margin-bottom: 58px;
+      margin-bottom: 18px;
       font-weight: bold;
+    }
+    .stan-title.shared {
+      color: #38bdf8;
     }
     .badges {
       display: flex;
       justify-content: center;
       gap: 20px;
-      margin-top: 58px;
+      margin-top: 22px;
+      padding-top: 14px;
+      border-top: 1px solid #2a2a2a;
       flex-wrap: wrap;
     }
     .status-badge {
       font-size: 12px;
       font-weight: 600;
       color: #888;
+    }
+    .sub-status {
+      font-size: 12px;
+      font-weight: 600;
+      color: #888;
+      margin-top: 10px;
     }
     .connected { color: #52b788; }
     .error { color: #ff758f; }
@@ -83,8 +104,8 @@
     }
     button {
       width: 100%;
-      padding: 27px 18px;
-      font-size: 18px;
+      padding: 25px 18px;
+      font-size: 17px;
       font-weight: bold;
       border: none;
       border-radius: 14px;
@@ -110,11 +131,12 @@
       margin-bottom: 18px;
       line-height: 1.4;
     }
-    #debugMsg {
-      margin-top: 12px;
+    .debug-msg {
+      margin-top: 8px;
       font-size: 12px;
       color: #ff9999;
       word-break: break-word;
+      min-height: 14px;
     }
     .hidden { display: none; }
   </style>
@@ -142,14 +164,27 @@
   </div>
 
   <div id="controlCard" class="card hidden">
-    <div class="stan-title">NAŠA GARAŽA</div>
-    <button id="toggleBtn" disabled onclick="sendCommand()">NEDOSTUPNO</button>
+    <div class="section-block">
+      <div class="stan-title">NAŠA GARAŽA</div>
+      <button id="btnNasa" disabled onclick="sendCommand('nasa')">NEDOSTUPNO</button>
+      <div id="devStatusNasa" class="sub-status">Boks: Čekam...</div>
+      <div id="debugNasa" class="debug-msg"></div>
+    </div>
+
+    <hr class="section-divider">
+
+    <div class="section-block">
+      <div class="stan-title shared">ZAJEDNIČKA GARAŽA</div>
+      <button id="btnZajednicka" disabled onclick="sendCommand('zajednicka')">NEDOSTUPNO</button>
+      <div id="devStatusZajednicka" class="sub-status">Kapija: Čekam...</div>
+      <div id="debugZajednicka" class="debug-msg"></div>
+    </div>
+
     <div class="badges">
       <div id="connStatus" class="status-badge">Server: Učitavanje...</div>
-      <div id="devStatus" class="status-badge">Uređaj: Čekam...</div>
     </div>
-    <div id="debugMsg"></div>
   </div>
+
   <script>
     const STORAGE_PREFIX = window.location.pathname;
     const TOKEN_KEY = STORAGE_PREFIX + '_flespi_token';
@@ -235,7 +270,7 @@
           const connEl = document.getElementById('connStatus');
           connEl.textContent = 'Greška skripte';
           connEl.className = 'status-badge error';
-          document.getElementById('debugMsg').textContent = 'Nije uspelo učitavanje MQTT.js biblioteke.';
+          document.getElementById('debugNasa').textContent = 'Nije uspelo učitavanje MQTT.js biblioteke.';
         };
         document.head.appendChild(s2);
       };
@@ -244,59 +279,88 @@
 
     function startApp() {
       const connEl = document.getElementById('connStatus');
-      const devEl = document.getElementById('devStatus');
-      const btnEl = document.getElementById('toggleBtn');
-      const debugEl = document.getElementById('debugMsg');
-
       const DEFAULT_BTN_TEXT = 'POKRENUTI / ZAUSTAVITI';
       const UNAVAILABLE_BTN_TEXT = 'NEDOSTUPNO';
       connEl.textContent = 'Server: Povezivanje...';
 
-      const TOPIC_CMD = 'garaza/nasa/shelly/command/switch:0';
-      const TOPIC_STATUS = 'garaza/nasa/shelly/status/switch:0';
-      const TOPIC_ONLINE = 'garaza/nasa/shelly/online';
-      const TOPIC_LOG = 'garaza/nasa/log';
-
       let serverOk = false;
-      let deviceOk = false;
-      let awaitingAck = false;
-      let ackTimeout = null;
-      let resetBtnTimeout = null;
-      let klikSeq = 0;
 
-      function updateButtonAvailability() {
-        if (!awaitingAck && !resetBtnTimeout) {
-          const isReady = serverOk && deviceOk && navigator.onLine;
-          btnEl.disabled = !isReady;
-          btnEl.className = '';
-          btnEl.textContent = isReady ? DEFAULT_BTN_TEXT : UNAVAILABLE_BTN_TEXT;
+      const targets = {
+        nasa: {
+          label: 'Boks',
+          topicCmd: 'garaza/nasa/shelly/command/switch:0',
+          topicStatus: 'garaza/nasa/shelly/status/switch:0',
+          topicOnline: 'garaza/nasa/shelly/online',
+          topicLog: 'garaza/nasa/log',
+          btnEl: document.getElementById('btnNasa'),
+          devEl: document.getElementById('devStatusNasa'),
+          debugEl: document.getElementById('debugNasa'),
+          deviceOk: false,
+          awaitingAck: false,
+          ackTimeout: null,
+          resetBtnTimeout: null,
+          klikSeq: 0
+        },
+        zajednicka: {
+          label: 'Kapija',
+          topicCmd: 'garaza/zajednicka/shelly/command/switch:0',
+          topicStatus: 'garaza/zajednicka/shelly/status/switch:0',
+          topicOnline: 'garaza/zajednicka/shelly/online',
+          topicLog: 'garaza/zajednicka/log',
+          btnEl: document.getElementById('btnZajednicka'),
+          devEl: document.getElementById('devStatusZajednicka'),
+          debugEl: document.getElementById('debugZajednicka'),
+          deviceOk: false,
+          awaitingAck: false,
+          ackTimeout: null,
+          resetBtnTimeout: null,
+          klikSeq: 0
         }
+      };
+
+      function updateButtonAvailability(key) {
+        const t = targets[key];
+        if (!t.awaitingAck && !t.resetBtnTimeout) {
+          const isReady = serverOk && t.deviceOk && navigator.onLine;
+          t.btnEl.disabled = !isReady;
+          t.btnEl.className = '';
+          t.btnEl.textContent = isReady ? DEFAULT_BTN_TEXT : UNAVAILABLE_BTN_TEXT;
+        }
+      }
+
+      function updateAllButtons() {
+        updateButtonAvailability('nasa');
+        updateButtonAvailability('zajednicka');
       }
 
       function setDisconnectedState(serverText) {
         serverOk = false;
-        deviceOk = false;
         connEl.textContent = serverText;
         connEl.className = 'status-badge error';
-        devEl.textContent = 'Uređaj: Offline';
-        devEl.className = 'status-badge error';
-        updateButtonAvailability();
+        Object.keys(targets).forEach((key) => {
+          const t = targets[key];
+          t.deviceOk = false;
+          t.devEl.textContent = t.label + ': Offline';
+          t.devEl.className = 'sub-status error';
+          updateButtonAvailability(key);
+        });
       }
 
-      function potvrdiPrijem(seq) {
-        if (!awaitingAck || seq !== klikSeq) return;
-        awaitingAck = false;
-        clearTimeout(ackTimeout);
-        clearTimeout(resetBtnTimeout);
+      function potvrdiPrijem(key, seq) {
+        const t = targets[key];
+        if (!t.awaitingAck || seq !== t.klikSeq) return;
+        t.awaitingAck = false;
+        clearTimeout(t.ackTimeout);
+        clearTimeout(t.resetBtnTimeout);
 
-        debugEl.textContent = '';
-        btnEl.disabled = false;
-        btnEl.className = 'btn-success';
-        btnEl.textContent = 'UREĐAJ PRIMIO ✓';
+        t.debugEl.textContent = '';
+        t.btnEl.disabled = false;
+        t.btnEl.className = 'btn-success';
+        t.btnEl.textContent = 'UREĐAJ PRIMIO ✓';
 
-        resetBtnTimeout = setTimeout(() => {
-          resetBtnTimeout = null;
-          updateButtonAvailability();
+        t.resetBtnTimeout = setTimeout(() => {
+          t.resetBtnTimeout = null;
+          updateButtonAvailability(key);
         }, 1000);
       }
 
@@ -308,6 +372,13 @@
         connectTimeout: 10000
       });
 
+      const allTopics = [
+        targets.nasa.topicStatus,
+        targets.nasa.topicOnline,
+        targets.zajednicka.topicStatus,
+        targets.zajednicka.topicOnline
+      ];
+
       client.on('connect', () => {
         if (!navigator.onLine) {
           setDisconnectedState('Server: Offline');
@@ -316,10 +387,12 @@
         serverOk = true;
         connEl.textContent = 'Server: OK';
         connEl.className = 'status-badge connected';
-        if (!awaitingAck) debugEl.textContent = '';
-        updateButtonAvailability();
-        client.subscribe([TOPIC_STATUS, TOPIC_ONLINE], (err) => {
-          if (err) debugEl.textContent = 'Greška pretplate: ' + err.message;
+        Object.values(targets).forEach((t) => {
+          if (!t.awaitingAck) t.debugEl.textContent = '';
+        });
+        updateAllButtons();
+        client.subscribe(allTopics, (err) => {
+          if (err) targets.nasa.debugEl.textContent = 'Greška pretplate: ' + err.message;
         });
       });
 
@@ -328,7 +401,7 @@
 
       client.on('error', (err) => {
         setDisconnectedState('Greška konekcije');
-        debugEl.textContent = 'MQTT greška: ' + (err ? err.message : 'Nepoznato');
+        targets.nasa.debugEl.textContent = 'MQTT greška: ' + (err ? err.message : 'Nepoznato');
       });
 
       window.addEventListener('offline', () => {
@@ -339,65 +412,70 @@
         if (!client.connected) client.reconnect();
       });
 
-      client.on('message', (topic, message) => {
+      client.on('message', (topic, message, packet) => {
         const payload = message.toString();
 
-        if (topic === TOPIC_ONLINE) {
-          if (payload === 'true') {
-            deviceOk = true;
-            devEl.textContent = 'Uređaj: Online';
-            devEl.className = 'status-badge connected';
-          } else {
-            deviceOk = false;
-            devEl.textContent = 'Uređaj: Offline';
-            devEl.className = 'status-badge error';
-          }
-          updateButtonAvailability();
-        }
+        Object.keys(targets).forEach((key) => {
+          const t = targets[key];
 
-        if (topic === TOPIC_STATUS && awaitingAck) {
-          try {
-            const data = JSON.parse(payload);
-            if (data.output === true) {
-              potvrdiPrijem(klikSeq);
+          if (topic === t.topicOnline) {
+            if (payload === 'true') {
+              t.deviceOk = true;
+              t.devEl.textContent = t.label + ': Online';
+              t.devEl.className = 'sub-status connected';
+            } else {
+              t.deviceOk = false;
+              t.devEl.textContent = t.label + ': Offline';
+              t.devEl.className = 'sub-status error';
             }
-          } catch (e) {}
-        }
+            updateButtonAvailability(key);
+          }
+
+          if (topic === t.topicStatus && t.awaitingAck && !(packet && packet.retain)) {
+            try {
+              const data = JSON.parse(payload);
+              if (data.output === true) {
+                potvrdiPrijem(key, t.klikSeq);
+              }
+            } catch (e) {}
+          }
+        });
       });
 
-      window.sendCommand = function() {
-        if (awaitingAck || !serverOk || !deviceOk || !navigator.onLine) return;
+      window.sendCommand = function(key) {
+        const t = targets[key];
+        if (!t || t.awaitingAck || !serverOk || !t.deviceOk || !navigator.onLine) return;
 
-        const seq = ++klikSeq;
-        clearTimeout(ackTimeout);
-        clearTimeout(resetBtnTimeout);
-        resetBtnTimeout = null;
-        awaitingAck = true;
-        debugEl.textContent = '';
+        const seq = ++t.klikSeq;
+        clearTimeout(t.ackTimeout);
+        clearTimeout(t.resetBtnTimeout);
+        t.resetBtnTimeout = null;
+        t.awaitingAck = true;
+        t.debugEl.textContent = '';
 
-        btnEl.disabled = true;
-        btnEl.className = 'btn-sending';
-        btnEl.textContent = 'SLANJE...';
+        t.btnEl.disabled = true;
+        t.btnEl.className = 'btn-sending';
+        t.btnEl.textContent = 'SLANJE...';
 
-        ackTimeout = setTimeout(() => {
-          if (!awaitingAck || seq !== klikSeq) return;
-          awaitingAck = false;
-          btnEl.disabled = false;
-          btnEl.className = 'btn-fail';
-          btnEl.textContent = 'NIJE PROŠLO — POKUŠAJ PONOVO';
-          debugEl.textContent = 'Prethodni klik nije stigao do uređaja.';
+        t.ackTimeout = setTimeout(() => {
+          if (!t.awaitingAck || seq !== t.klikSeq) return;
+          t.awaitingAck = false;
+          t.btnEl.disabled = false;
+          t.btnEl.className = 'btn-fail';
+          t.btnEl.textContent = 'NIJE PROŠLO — POKUŠAJ PONOVO';
+          t.debugEl.textContent = 'Prethodni klik nije stigao do uređaja.';
         }, 4500);
 
-        client.publish(TOPIC_CMD, 'on', {}, (err) => {
+        client.publish(t.topicCmd, 'on', {}, (err) => {
           if (err) {
-            if (awaitingAck && seq === klikSeq) {
-              awaitingAck = false;
-              clearTimeout(ackTimeout);
-              debugEl.textContent = 'Greška slanja: ' + err.message;
-              updateButtonAvailability();
+            if (t.awaitingAck && seq === t.klikSeq) {
+              t.awaitingAck = false;
+              clearTimeout(t.ackTimeout);
+              t.debugEl.textContent = 'Greška slanja: ' + err.message;
+              updateButtonAvailability(key);
             }
           } else {
-            client.publish(TOPIC_LOG, lockedDeviceId);
+            client.publish(t.topicLog, lockedDeviceId);
           }
         });
       };
