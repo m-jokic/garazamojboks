@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Garaža Monitor</title>
+  <title>Garaža Beacon Monitor</title>
   <style>
     * { box-sizing: border-box; }
     body {
@@ -15,7 +15,7 @@
       max-width: 520px;
     }
     .hdr { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; gap: 8px; }
-    h2 { margin: 0; font-size: 20px; }
+    h2 { margin: 0; font-size: 19px; }
     .card { background: #1e1e1e; border-radius: 10px; padding: 14px; margin-bottom: 10px; border-left: 5px solid #555; }
     .card.ok { border-left-color: #28a745; }
     .card.warn { border-left-color: #d39e00; }
@@ -25,9 +25,12 @@
     .badge { font-size: 11px; padding: 3px 7px; border-radius: 4px; background: #2c2c2c; color: #bbb; }
     .big { font-size: 18px; font-weight: bold; }
     .meta { font-size: 13px; color: #bbb; margin-top: 4px; line-height: 1.45; }
-    .btn { background: #00a8ff; color: #fff; border: none; padding: 8px 12px; border-radius: 6px; font-weight: bold; font-size: 13px; cursor: pointer; }
+    .btn { background: #00a8ff; color: #fff; border: none; padding: 8px 11px; border-radius: 6px; font-weight: bold; font-size: 12px; cursor: pointer; }
     .btn.sec { background: #333; color: #ddd; }
+    .btn.grn { background: #28a745; }
     .btn.red { background: #dc3545; }
+    .csv-bar { display: flex; gap: 8px; margin: 10px 0 12px; }
+    .csv-bar .btn { flex: 1; padding: 10px; text-align: center; }
     input { width: 100%; padding: 10px; border-radius: 6px; border: 1px solid #444; background: #121212; color: #fff; font-size: 14px; margin: 8px 0; }
     .log-item { background: #1a1a1a; border-bottom: 1px solid #2a2a2a; padding: 8px 10px; font-size: 12px; line-height: 1.4; }
     .log-item:first-child { border-top-left-radius: 8px; border-top-right-radius: 8px; }
@@ -41,8 +44,8 @@
 <body>
 
   <div class="hdr">
-    <h2>Garaža Monitor</h2>
-    <div>
+    <h2>Garaža Beacon Monitor</h2>
+    <div style="display:flex;gap:6px;">
       <button class="btn" onclick="loadData()">Osveži</button>
       <button class="btn sec" onclick="toggleTokenBox()">Token</button>
     </div>
@@ -75,8 +78,13 @@
     <div class="meta" id="kapijaBody">Čekam podatke sa Flespi-ja...</div>
   </div>
 
-  <div style="display:flex;justify-content:space-between;align-items:center;margin:14px 2px 6px;">
-    <strong style="font-size:14px;">Poslednji događaji (lokalno vreme)</strong>
+  <div class="csv-bar">
+    <button class="btn grn" onclick="exportShownCsv()">CSV (prikazano - 25)</button>
+    <button class="btn sec" id="btnAllCsv" onclick="exportAllCsv()">CSV (sve iz kanala)</button>
+  </div>
+
+  <div style="display:flex;justify-content:space-between;align-items:center;margin:10px 2px 6px;">
+    <strong style="font-size:14px;">Poslednjih 25 događaja</strong>
     <span class="time" id="lastSync"></span>
   </div>
   <div id="logsList"></div>
@@ -84,6 +92,8 @@
 <script>
   const CHANNEL_ID = "1497298";
   const STORAGE_KEY = "flespi_garaza_token";
+  const DISPLAY_LIMIT = 25;
+  let shownMessages = [];
 
   function getToken() {
     return (localStorage.getItem(STORAGE_KEY) || "").trim();
@@ -113,8 +123,9 @@
     const d = new Date(unixSec * 1000);
     return d.toLocaleString("sr-RS", {
       timeZone: "Europe/Belgrade",
-      day: "2-digit",
+      year: "numeric",
       month: "2-digit",
+      day: "2-digit",
       hour: "2-digit",
       minute: "2-digit",
       second: "2-digit"
@@ -133,6 +144,69 @@
     const el = document.getElementById("errBox");
     el.style.display = msg ? "block" : "none";
     el.textContent = msg || "";
+  }
+
+  function buildUrl(count) {
+    const params = encodeURIComponent(JSON.stringify({ count: count, reverse: true }));
+    return ["https:/", "flespi.io", "gw", "channels", CHANNEL_ID, "messages?data=" + params].join("/");
+  }
+  function downloadCsvFile(filename, rows) {
+    let csv = "Datum_Vreme_Beograd,Unix_Timestamp,Uredjaj,Poruka\n";
+    for (let i = 0; i < rows.length; i++) {
+      const m = rows[i];
+      const ts = m.timestamp || m["server.timestamp"] || 0;
+      const dt = fmtLocalTime(ts).replace(/,/g, "");
+      const id = String(m.ident || "").replace(/"/g, '""');
+      const msg = String(m.msg || "").replace(/"/g, '""');
+      csv += '"' + dt + '",' + ts + ',"' + id + '","' + msg + '"\n';
+    }
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  }
+
+  function exportShownCsv() {
+    if (!shownMessages.length) {
+      showErr("Nema učitanih podataka za izvoz.");
+      return;
+    }
+    const d = new Date().toISOString().slice(0, 10);
+    downloadCsvFile("garaza_prikazano_" + d + ".csv", shownMessages);
+  }
+
+  async function exportAllCsv() {
+    const token = getToken();
+    if (!token) { toggleTokenBox(true); return; }
+    const btn = document.getElementById("btnAllCsv");
+    const oldTxt = btn.textContent;
+    btn.textContent = "Preuzimam...";
+    btn.disabled = true;
+    showErr("");
+
+    try {
+      const res = await fetch(buildUrl(5000), {
+        method: "GET",
+        headers: { "Authorization": "FlespiToken " + token, "Accept": "application/json" }
+      });
+      if (!res.ok) {
+        const txt = await res.text();
+        showErr("Greška pri preuzimanju svih podataka (HTTP " + res.status + "):\n" + txt.substring(0, 150));
+      } else {
+        const json = await res.json();
+        const list = (json && json.result) ? json.result : [];
+        const d = new Date().toISOString().slice(0, 10);
+        downloadCsvFile("garaza_svi_podaci_" + d + ".csv", list);
+      }
+    } catch (e) {
+      showErr("Mrežna greška: " + e.message);
+    } finally {
+      btn.textContent = oldTxt;
+      btn.disabled = false;
+    }
   }
 
   function renderDevice(ident, item) {
@@ -159,7 +233,8 @@
       card.className = "card err";
     }
 
-    bodyEl.innerHTML = "<strong>" + msg.replace(/</g, "&lt;") + "</strong>";
+    bodyEl.textContent = msg;
+    bodyEl.style.fontWeight = "bold";
   }
 
   async function loadData() {
@@ -171,11 +246,8 @@
     }
 
     showErr("");
-    const params = encodeURIComponent(JSON.stringify({ count: 30, reverse: true }));
-    const url = ["https:/", "flespi.io", "gw", "channels", CHANNEL_ID, "messages?data=" + params].join("/");
-
     try {
-      const res = await fetch(url, {
+      const res = await fetch(buildUrl(DISPLAY_LIMIT), {
         method: "GET",
         headers: {
           "Authorization": "FlespiToken " + token,
@@ -191,10 +263,12 @@
 
       const json = await res.json();
       const list = (json && json.result) ? json.result : [];
+      shownMessages = list;
 
       let lastBoks = null;
       let lastKapija = null;
-      let html = "";
+      const container = document.getElementById("logsList");
+      container.innerHTML = "";
 
       for (let i = 0; i < list.length; i++) {
         const m = list[i];
@@ -203,20 +277,36 @@
         if (!lastKapija && id === "kapija") lastKapija = m;
 
         const ts = m.timestamp || m["server.timestamp"] || 0;
-        const cls = (id === "boks") ? "tag-boks" : (id === "kapija" ? "tag-kapija" : "");
-        html += "<div class='log-item'>" +
-          "<span class='" + cls + "'>" + (m.ident || "?") + "</span> " +
-          "<span class='time'>" + fmtLocalTime(ts) + " (" + agoText(ts) + ")</span><br>" +
-          String(m.msg || "").replace(/</g, "&lt;") +
-          "</div>";
+        const row = document.createElement("div");
+        row.className = "log-item";
+
+        const tag = document.createElement("span");
+        tag.className = (id === "boks") ? "tag-boks" : (id === "kapija" ? "tag-kapija" : "");
+        tag.textContent = (m.ident || "?") + " ";
+
+        const tm = document.createElement("span");
+        tm.className = "time";
+        tm.textContent = fmtLocalTime(ts) + " (" + agoText(ts) + ")";
+
+        const br = document.createElement("br");
+        const txtNode = document.createTextNode(String(m.msg || ""));
+
+        row.appendChild(tag);
+        row.appendChild(tm);
+        row.appendChild(br);
+        row.appendChild(txtNode);
+        container.appendChild(row);
+      }
+
+      if (!list.length) {
+        container.textContent = "Nema poruka.";
       }
 
       renderDevice("boks", lastBoks);
       renderDevice("kapija", lastKapija);
-      document.getElementById("logsList").innerHTML = html || "<div class='log-item'>Nema poruka.</div>";
       document.getElementById("lastSync").textContent = "Osveženo: " + new Date().toLocaleTimeString("sr-RS");
     } catch (e) {
-      showErr("Mrežna greška (" + e.message + ")\nURL: " + url);
+      showErr("Mrežna greška (" + e.message + ")");
     }
   }
 
