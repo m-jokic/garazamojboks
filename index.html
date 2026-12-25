@@ -1,3 +1,4 @@
+<!-- NAŠA GARAŽA -->
 <!DOCTYPE html>
 <html lang="sr">
 <head>
@@ -36,12 +37,15 @@
       transition: background 0.15s, transform 0.1s;
     }
     .action-btn:active:not(:disabled) { transform: scale(0.98); }
-    .action-btn:disabled { opacity: 0.85; cursor: not-allowed; }
+    .action-btn:disabled { opacity: 0.9; cursor: not-allowed; }
     .btn-boks { background: #0077cc; }
     .btn-kapija { background: #2b8a3e; }
-    .btn-sending { background: #d97706 !important; }
-    .btn-ok { background: #198754 !important; }
-    .btn-err { background: #dc3545 !important; }
+    .btn-sending { background: #d97706 !important; color: #fff !important; }
+    .btn-waiting { background: #b45309 !important; color: #fff !important; }
+    .btn-ok { background: #198754 !important; color: #fff !important; }
+    .btn-warn { background: #ca8a04 !important; color: #fff !important; }
+    .btn-err { background: #dc3545 !important; color: #fff !important; }
+    .btn-offline { background: #3a3a3a !important; color: #888 !important; }
     label { display: block; font-size: 13px; color: #bbb; margin: 10px 0 5px; }
     input {
       width: 100%; padding: 11px; border-radius: 8px; border: 1px solid #444;
@@ -51,7 +55,7 @@
     .cfg-actions button { flex: 1; padding: 11px; border-radius: 8px; border: none; font-weight: bold; cursor: pointer; }
     .save-btn { background: #28a745; color: #fff; }
     .clear-btn { background: #333; color: #ddd; }
-    .msg { font-size: 13px; color: #aaa; text-align: center; margin-top: 10px; min-height: 18px; }
+    .msg { font-size: 13px; color: #fbbf24; text-align: center; margin-top: 10px; min-height: 18px; }
   </style>
 </head>
 <body>
@@ -97,7 +101,7 @@
 <script>
   const TOKEN_KEY = "nasa_garaza_flespi_token";
   const NAME_KEY = "nasa_garaza_user_name";
-  const ACK_TIMEOUT_MS = 5000;
+  const ACK_TIMEOUT_MS = 7000;
 
   const DOORS = {
     boks: {
@@ -110,9 +114,15 @@
       rpcTopic: "garaza/nasa/shelly/events/rpc",
       onlineTopic: "garaza/nasa/shelly/online",
       logTopic: "garaza/nasa/shelly/log",
+      isOnline: null,
       awaitingAck: false,
+      inTempState: false,
+      seq: 0,
       timer: null,
-      abortCtrl: null
+      resetTimer: null,
+      pollTimer: null,
+      abortCtrl: null,
+      clickStartMs: 0
     },
     kapija: {
       btnId: "btnKapija",
@@ -124,9 +134,15 @@
       rpcTopic: "garaza/zajednicka/shelly/events/rpc",
       onlineTopic: "garaza/zajednicka/shelly/online",
       logTopic: "garaza/zajednicka/shelly/log/mi",
+      isOnline: null,
       awaitingAck: false,
+      inTempState: false,
+      seq: 0,
       timer: null,
-      abortCtrl: null
+      resetTimer: null,
+      pollTimer: null,
+      abortCtrl: null,
+      clickStartMs: 0
     }
   };
 
@@ -200,8 +216,25 @@
     setInfo("Token je obrisan.");
   }
 
+  function applyIdleButtonState(doorKey) {
+    const d = DOORS[doorKey];
+    if (d.awaitingAck || d.inTempState) return;
+    const btn = document.getElementById(d.btnId);
+    if (!navigator.onLine || d.isOnline === false) {
+      btn.disabled = true;
+      btn.className = "action-btn btn-offline";
+      btn.textContent = "NEDOSTUPNO";
+    } else {
+      btn.disabled = false;
+      btn.className = "action-btn " + d.defaultClass;
+      btn.textContent = d.defaultText;
+    }
+  }
+
   function setOnlineBadge(doorKey, isOnline) {
-    const el = document.getElementById(DOORS[doorKey].statusId);
+    const d = DOORS[doorKey];
+    d.isOnline = isOnline;
+    const el = document.getElementById(d.statusId);
     if (isOnline) {
       el.textContent = "online";
       el.className = "status on";
@@ -209,28 +242,81 @@
       el.textContent = "offline";
       el.className = "status off";
     }
+    applyIdleButtonState(doorKey);
+  }
+
+  function clearDoorTimers(d) {
+    if (d.timer) { clearTimeout(d.timer); d.timer = null; }
+    if (d.resetTimer) { clearTimeout(d.resetTimer); d.resetTimer = null; }
+    if (d.pollTimer) { clearInterval(d.pollTimer); d.pollTimer = null; }
+    if (d.abortCtrl) { try { d.abortCtrl.abort(); } catch (e) {} d.abortCtrl = null; }
   }
 
   function resetButton(doorKey) {
     const d = DOORS[doorKey];
-    const btn = document.getElementById(d.btnId);
+    clearDoorTimers(d);
     d.awaitingAck = false;
-    if (d.timer) { clearTimeout(d.timer); d.timer = null; }
-    if (d.abortCtrl) { try { d.abortCtrl.abort(); } catch (e) {} d.abortCtrl = null; }
-    btn.disabled = false;
-    btn.className = "action-btn " + d.defaultClass;
-    btn.textContent = d.defaultText;
+    d.inTempState = false;
+    setInfo("");
+    applyIdleButtonState(doorKey);
   }
 
-  function confirmDoorAck(doorKey) {
+  function confirmDoorAck(doorKey, seqCheck) {
     const d = DOORS[doorKey];
     if (!d.awaitingAck) return;
+    if (typeof seqCheck === "number" && seqCheck !== d.seq) return;
+
+    clearDoorTimers(d);
     d.awaitingAck = false;
-    if (d.timer) { clearTimeout(d.timer); d.timer = null; }
+    d.inTempState = true;
+    setInfo("");
+
     const btn = document.getElementById(d.btnId);
+    btn.disabled = false;
     btn.className = "action-btn btn-ok";
-    btn.textContent = "RELEJ PRIMIO ✓";
-    setTimeout(() => resetButton(doorKey), 1200);
+    btn.textContent = "VRATA POKRENUTA ✓";
+
+    d.resetTimer = setTimeout(() => {
+      d.inTempState = false;
+      applyIdleButtonState(doorKey);
+    }, 1200);
+  }
+
+  async function pollRestAck(doorKey, seq, token) {
+    const d = DOORS[doorKey];
+    if (!d.awaitingAck || d.seq !== seq) return;
+    try {
+      const encodedRpc = d.rpcTopic.split("/").map(encodeURIComponent).join("/");
+      const url = "https://flespi.io/mqtt/messages/" + encodedRpc + "?_=" + Date.now();
+      const res = await fetch(url, {
+        method: "GET",
+        cache: "no-store",
+        headers: {
+          "Authorization": "FlespiToken " + token,
+          "Accept": "application/json"
+        }
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      const msg = data && data.result && data.result[0];
+      if (!msg) return;
+
+      const raw = typeof msg.payload === "string" ? msg.payload : JSON.stringify(msg.payload || {});
+      const hasOutputTrue = raw.indexOf('"output":true') >= 0 || raw.indexOf('"output": true') >= 0;
+      if (!hasOutputTrue) return;
+
+      let rpcMs = msg.timestamp ? Math.round(msg.timestamp * 1000) : 0;
+      try {
+        const parsed = typeof msg.payload === "string" ? JSON.parse(msg.payload) : msg.payload;
+        if (parsed && parsed.params && typeof parsed.params.ts === "number") {
+          rpcMs = Math.round(parsed.params.ts * 1000);
+        }
+      } catch (e) {}
+
+      if (rpcMs >= d.clickStartMs - 1500) {
+        confirmDoorAck(doorKey, seq);
+      }
+    } catch (e) {}
   }
 
   function connectMqtt() {
@@ -324,7 +410,19 @@
     const d = DOORS[doorKey];
     if (d.awaitingAck) return;
 
+    if (!navigator.onLine) {
+      applyIdleButtonState(doorKey);
+      setInfo("Nema internet veze na telefonu.");
+      return;
+    }
+
+    clearDoorTimers(d);
+    const seq = ++d.seq;
     d.awaitingAck = true;
+    d.inTempState = false;
+    d.clickStartMs = Date.now();
+    setInfo("");
+
     const btn = document.getElementById(d.btnId);
     btn.disabled = true;
     btn.className = "action-btn btn-sending";
@@ -334,16 +432,34 @@
     d.abortCtrl = controller;
 
     d.timer = setTimeout(() => {
-      if (!d.awaitingAck) return;
+      if (!d.awaitingAck || d.seq !== seq) return;
+      clearDoorTimers(d);
       d.awaitingAck = false;
-      try { controller.abort(); } catch (e) {}
-      btn.className = "action-btn btn-err";
-      btn.textContent = "NIJE PROŠLO — POKUŠAJ PONOVO";
-      setTimeout(() => resetButton(doorKey), 1800);
+      d.inTempState = true;
+
+      btn.disabled = false;
+      btn.className = "action-btn btn-warn";
+      btn.textContent = "NEMA POVRATNOG SIGNALA";
+      setInfo("Komanda je poslata — proverite da li se vrata pomeraju.");
+
+      d.resetTimer = setTimeout(() => {
+        d.inTempState = false;
+        setInfo("");
+        applyIdleButtonState(doorKey);
+      }, 3000);
     }, ACK_TIMEOUT_MS);
 
     try {
       await publishRestMqtt(d.cmdTopic, "on", token, controller.signal);
+
+      if (d.awaitingAck && d.seq === seq) {
+        btn.className = "action-btn btn-waiting";
+        btn.textContent = "POSLATO — ČEKAM ODZIV...";
+
+        d.pollTimer = setInterval(() => {
+          pollRestAck(doorKey, seq, token);
+        }, 500);
+      }
 
       const user = getUserName() || "Korisnik";
       const logPayload = JSON.stringify({
@@ -354,22 +470,44 @@
       });
       publishRestMqtt(d.logTopic, logPayload, token).catch(() => {});
     } catch (e) {
-      if (d.awaitingAck) {
+      if (d.awaitingAck && d.seq === seq) {
+        clearDoorTimers(d);
         d.awaitingAck = false;
-        if (d.timer) { clearTimeout(d.timer); d.timer = null; }
+        d.inTempState = true;
+
+        btn.disabled = false;
         btn.className = "action-btn btn-err";
         btn.textContent = "GREŠKA VEZE — POKUŠAJ PONOVO";
-        setTimeout(() => resetButton(doorKey), 1800);
+        setInfo("Klik nije stigao do servera — proverite internet.");
+
+        d.resetTimer = setTimeout(() => {
+          d.inTempState = false;
+          setInfo("");
+          applyIdleButtonState(doorKey);
+        }, 2500);
       }
     }
   }
 
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && getToken()) {
+      ["boks", "kapija"].forEach(k => {
+        if (!DOORS[k].awaitingAck && !DOORS[k].inTempState) {
+          applyIdleButtonState(k);
+        }
+      });
       if (!mqttClient || !mqttClient.connected) {
         connectMqtt();
       }
     }
+  });
+
+  window.addEventListener("offline", () => {
+    ["boks", "kapija"].forEach(k => applyIdleButtonState(k));
+  });
+  window.addEventListener("online", () => {
+    ["boks", "kapija"].forEach(k => applyIdleButtonState(k));
+    if (getToken() && (!mqttClient || !mqttClient.connected)) connectMqtt();
   });
 
   parseHashParams();
