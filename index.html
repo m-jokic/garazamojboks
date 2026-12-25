@@ -224,6 +224,20 @@
         .replace(/[^a-zA-Z0-9]/g, '');
     }
 
+    function parseDeviceInfo(idStr) {
+      const parts = String(idStr || '').split('-');
+      if (parts.length >= 3) {
+        return {
+          ko: parts[0],
+          uredjaj: parts[1] + '-' + parts[2]
+        };
+      }
+      return {
+        ko: idStr || 'Nepoznato',
+        uredjaj: 'Web'
+      };
+    }
+
     window.registerDevice = function() {
       const rawUser = document.getElementById('userNameInput').value.trim();
       const rawDevice = document.getElementById('deviceModelInput').value.trim();
@@ -284,14 +298,16 @@
       connEl.textContent = 'Server: Povezivanje...';
 
       let serverOk = false;
+      const devInfo = parseDeviceInfo(lockedDeviceId);
 
       const targets = {
         nasa: {
           label: 'Relej naš',
           topicCmd: 'garaza/nasa/shelly/command/switch:0',
           topicStatus: 'garaza/nasa/shelly/status/switch:0',
+          topicEvents: 'garaza/nasa/shelly/events/rpc',
           topicOnline: 'garaza/nasa/shelly/online',
-          topicLog: 'garaza/nasa/log',
+          topicLog: 'garaza/nasa/shelly/log',
           btnEl: document.getElementById('btnNasa'),
           devEl: document.getElementById('devStatusNasa'),
           debugEl: document.getElementById('debugNasa'),
@@ -305,8 +321,9 @@
           label: 'Relej zajednički',
           topicCmd: 'garaza/zajednicka/shelly/command/switch:0',
           topicStatus: 'garaza/zajednicka/shelly/status/switch:0',
+          topicEvents: 'garaza/zajednicka/shelly/events/rpc',
           topicOnline: 'garaza/zajednicka/shelly/online',
-          topicLog: 'garaza/zajednicka/log',
+          topicLog: 'garaza/zajednicka/shelly/log/mi',
           btnEl: document.getElementById('btnZajednicka'),
           devEl: document.getElementById('devStatusZajednicka'),
           debugEl: document.getElementById('debugZajednicka'),
@@ -361,7 +378,7 @@
         t.resetBtnTimeout = setTimeout(() => {
           t.resetBtnTimeout = null;
           updateButtonAvailability(key);
-        }, 1000);
+        }, 1200);
       }
 
       const client = mqtt.connect('wss://mqtt.flespi.io', {
@@ -369,13 +386,16 @@
         password: '',
         clientId: lockedDeviceId,
         clean: true,
-        connectTimeout: 10000
+        connectTimeout: 10000,
+        reconnectPeriod: 1500
       });
 
       const allTopics = [
         targets.nasa.topicStatus,
+        targets.nasa.topicEvents,
         targets.nasa.topicOnline,
         targets.zajednicka.topicStatus,
+        targets.zajednicka.topicEvents,
         targets.zajednicka.topicOnline
       ];
 
@@ -391,7 +411,7 @@
           if (!t.awaitingAck) t.debugEl.textContent = '';
         });
         updateAllButtons();
-        client.subscribe(allTopics, (err) => {
+        client.subscribe(allTopics, { qos: 1 }, (err) => {
           if (err) targets.nasa.debugEl.textContent = 'Greška pretplate: ' + err.message;
         });
       });
@@ -412,8 +432,15 @@
         if (!client.connected) client.reconnect();
       });
 
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && !client.connected && navigator.onLine) {
+          client.reconnect();
+        }
+      });
+
       client.on('message', (topic, message, packet) => {
         const payload = message.toString();
+        const isRetained = Boolean(packet && packet.retain);
 
         Object.keys(targets).forEach((key) => {
           const t = targets[key];
@@ -429,12 +456,24 @@
               t.devEl.className = 'sub-status error';
             }
             updateButtonAvailability(key);
+            return;
           }
 
-          if (topic === t.topicStatus && t.awaitingAck && !(packet && packet.retain)) {
+          if (isRetained || !t.awaitingAck) return;
+
+          if (topic === t.topicStatus) {
             try {
               const data = JSON.parse(payload);
-              if (data.output === true) {
+              if (typeof data.output === 'boolean') {
+                potvrdiPrijem(key, t.klikSeq);
+              }
+            } catch (e) {}
+          }
+
+          if (topic === t.topicEvents) {
+            try {
+              const rpc = JSON.parse(payload);
+              if (rpc.method === 'NotifyStatus' && rpc.params && rpc.params['switch:0']) {
                 potvrdiPrijem(key, t.klikSeq);
               }
             } catch (e) {}
@@ -463,10 +502,10 @@
           t.btnEl.disabled = false;
           t.btnEl.className = 'btn-fail';
           t.btnEl.textContent = 'NIJE PROŠLO — POKUŠAJ PONOVO';
-          t.debugEl.textContent = 'Prethodni klik nije stigao do releja.';
-        }, 4500);
+          t.debugEl.textContent = 'Relej nije poslao povratnu informaciju.';
+        }, 5000);
 
-        client.publish(t.topicCmd, 'on', {}, (err) => {
+        client.publish(t.topicCmd, 'on', { qos: 1 }, (err) => {
           if (err) {
             if (t.awaitingAck && seq === t.klikSeq) {
               t.awaitingAck = false;
@@ -475,7 +514,12 @@
               updateButtonAvailability(key);
             }
           } else {
-            client.publish(t.topicLog, lockedDeviceId);
+            const logPayload = JSON.stringify({
+              ko: devInfo.ko,
+              uredjaj: devInfo.uredjaj,
+              izvor: 'mi'
+            });
+            client.publish(t.topicLog, logPayload, { qos: 1 });
           }
         });
       };
