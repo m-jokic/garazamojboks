@@ -153,7 +153,7 @@
   <div id="setupCard" class="card hidden">
     <div class="card-title">Registracija uređaja</div>
     <div class="hint-text">
-      Podaci se trajno vezuju za ovaj telefon i kasnije se ne mogu menjati.
+      Podaci se trajno vezuju za ovaj uređaj i kasnije se ne mogu menjati.
     </div>
     <label for="userNameInput">Korisnik</label>
     <input type="text" id="userNameInput" placeholder="npr. Pera" maxlength="15" autocomplete="off">
@@ -313,6 +313,7 @@
           debugEl: document.getElementById('debugNasa'),
           deviceOk: false,
           awaitingAck: false,
+          lastPacketId: null,
           ackTimeout: null,
           resetBtnTimeout: null,
           klikSeq: 0
@@ -329,6 +330,7 @@
           debugEl: document.getElementById('debugZajednicka'),
           deviceOk: false,
           awaitingAck: false,
+          lastPacketId: null,
           ackTimeout: null,
           resetBtnTimeout: null,
           klikSeq: 0
@@ -350,6 +352,15 @@
         updateButtonAvailability('zajednicka');
       }
 
+      function cancelPendingPacket(t) {
+        if (t.lastPacketId !== null) {
+          try {
+            client.removeOutgoingMessage(t.lastPacketId);
+          } catch (e) {}
+          t.lastPacketId = null;
+        }
+      }
+
       function setDisconnectedState(serverText) {
         serverOk = false;
         connEl.textContent = serverText;
@@ -359,6 +370,11 @@
           t.deviceOk = false;
           t.devEl.textContent = t.label + ': Offline';
           t.devEl.className = 'sub-status error';
+          if (t.awaitingAck) {
+            t.awaitingAck = false;
+            clearTimeout(t.ackTimeout);
+            cancelPendingPacket(t);
+          }
           updateButtonAvailability(key);
         });
       }
@@ -367,6 +383,7 @@
         const t = targets[key];
         if (!t.awaitingAck || seq !== t.klikSeq) return;
         t.awaitingAck = false;
+        t.lastPacketId = null;
         clearTimeout(t.ackTimeout);
         clearTimeout(t.resetBtnTimeout);
 
@@ -488,6 +505,7 @@
         const seq = ++t.klikSeq;
         clearTimeout(t.ackTimeout);
         clearTimeout(t.resetBtnTimeout);
+        cancelPendingPacket(t);
         t.resetBtnTimeout = null;
         t.awaitingAck = true;
         t.debugEl.textContent = '';
@@ -499,16 +517,18 @@
         t.ackTimeout = setTimeout(() => {
           if (!t.awaitingAck || seq !== t.klikSeq) return;
           t.awaitingAck = false;
+          cancelPendingPacket(t);
           t.btnEl.disabled = false;
           t.btnEl.className = 'btn-fail';
           t.btnEl.textContent = 'NIJE PROŠLO — POKUŠAJ PONOVO';
-          t.debugEl.textContent = 'Relej nije poslao povratnu informaciju.';
+          t.debugEl.textContent = 'Komanda je opozvana jer relej nije odgovorio na vreme.';
         }, 5000);
 
         client.publish(t.topicCmd, 'on', { qos: 1 }, (err) => {
           if (err) {
             if (t.awaitingAck && seq === t.klikSeq) {
               t.awaitingAck = false;
+              t.lastPacketId = null;
               clearTimeout(t.ackTimeout);
               t.debugEl.textContent = 'Greška slanja: ' + err.message;
               updateButtonAvailability(key);
@@ -522,6 +542,7 @@
             client.publish(t.topicLog, logPayload, { qos: 1 });
           }
         });
+        t.lastPacketId = client.getLastMessageId();
       };
     }
   </script>
