@@ -305,6 +305,7 @@
       connEl.textContent = 'Server: Povezivanje...';
 
       let serverOk = false;
+      let connectedAt = 0;
       const devInfo = parseDeviceInfo(lockedDeviceId);
 
       const targets = {
@@ -321,6 +322,7 @@
           deviceOk: false,
           awaitingAck: false,
           brokerAcked: false,
+          cmdSentAt: 0,
           brokerTimeout: null,
           wakeTimer: null,
           ackTimeout: null,
@@ -340,6 +342,7 @@
           deviceOk: false,
           awaitingAck: false,
           brokerAcked: false,
+          cmdSentAt: 0,
           brokerTimeout: null,
           wakeTimer: null,
           ackTimeout: null,
@@ -453,6 +456,7 @@
           return;
         }
         serverOk = true;
+        connectedAt = Date.now();
         connEl.textContent = 'Server: Online';
         connEl.className = 'status-badge connected';
         Object.values(targets).forEach((t) => {
@@ -489,6 +493,7 @@
       client.on('message', (topic, message, packet) => {
         const payload = message.toString();
         const isRetained = Boolean(packet && packet.retain);
+        const now = Date.now();
 
         Object.keys(targets).forEach((key) => {
           const t = targets[key];
@@ -524,6 +529,9 @@
 
           if (isRetained) return;
 
+          // Ignoriši eventualni zaostali paket iz bafera u prve 1.2s nakon povezivanja
+          if (now - connectedAt < 1200) return;
+
           let triggered = false;
           if (topic === t.topicStatus) {
             try {
@@ -541,7 +549,10 @@
 
           if (triggered) {
             if (t.awaitingAck) {
-              potvrdiPrijem(key, t.klikSeq);
+              // Prihvati potvrdu samo ako je broker već potvrdio našu komandu i prošlo je bar 80ms
+              if (t.brokerAcked && (now - t.cmdSentAt) >= 80) {
+                potvrdiPrijem(key, t.klikSeq);
+              }
             } else {
               prikaziEksterniPokret(key);
             }
@@ -565,6 +576,7 @@
         t.resetBtnTimeout = null;
         t.awaitingAck = true;
         t.brokerAcked = false;
+        t.cmdSentAt = Date.now();
         setDebug(t, '', false);
 
         t.btnEl.disabled = true;
