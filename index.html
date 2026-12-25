@@ -18,7 +18,7 @@
     }
     .hdr { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
     h2 { margin: 0; font-size: 21px; }
-    .user-tag { font-size: 13px; color: #888; }
+    .user-badge { font-size: 13px; color: #aaa; }
     .card {
       background: #1e1e1e; border-radius: 14px; padding: 16px;
       margin-bottom: 14px; border: 1px solid #2e2e2e;
@@ -34,36 +34,35 @@
       transition: background 0.15s, transform 0.1s;
     }
     .action-btn:active:not(:disabled) { transform: scale(0.98); }
-    .action-btn:disabled { background-color: #3a3a3a !important; color: #888 !important; cursor: not-allowed; }
+    .action-btn:disabled { opacity: 0.6; cursor: not-allowed; }
     .btn-boks { background: #0077cc; }
     .btn-kapija { background: #2b8a3e; }
-    .btn-sending { background: #d97706 !important; color: #fff !important; }
-    .btn-ok { background: #198754 !important; color: #fff !important; }
-    .btn-err { background: #dc3545 !important; color: #fff !important; }
-    .sub-msg { font-size: 12px; color: #fbbf24; text-align: center; margin-top: 8px; min-height: 16px; }
-    .msg { font-size: 14px; color: #ff6b6b; text-align: center; margin-top: 30px; }
-    label { display: block; font-size: 14px; color: #ccc; margin-bottom: 8px; }
+    .btn-sending { background: #d97706 !important; opacity: 1 !important; }
+    .btn-ok { background: #198754 !important; opacity: 1 !important; }
+    .btn-err { background: #dc3545 !important; opacity: 1 !important; }
+    label { display: block; font-size: 13px; color: #bbb; margin: 4px 0 8px; }
     input {
-      width: 100%; padding: 12px; border-radius: 8px; border: 1px solid #444;
-      background: #121212; color: #fff; font-size: 16px; margin-bottom: 12px;
+      width: 100%; padding: 11px; border-radius: 8px; border: 1px solid #444;
+      background: #121212; color: #fff; font-size: 15px; margin-bottom: 12px;
     }
     .save-btn {
-      width: 100%; padding: 14px; border-radius: 10px; border: none;
-      background: #28a745; color: #fff; font-size: 16px; font-weight: bold; cursor: pointer;
+      width: 100%; padding: 12px; border-radius: 8px; border: none;
+      background: #28a745; color: #fff; font-size: 15px; font-weight: bold; cursor: pointer;
     }
+    .msg { font-size: 13px; color: #aaa; text-align: center; margin-top: 10px; min-height: 18px; }
   </style>
 </head>
 <body>
 
   <div class="hdr">
     <h2>Naša garaža</h2>
-    <span id="userLabel" class="user-tag"></span>
+    <span id="userBadge" class="user-badge"></span>
   </div>
 
   <div id="nameBox" class="card" style="display:none;">
-    <label for="userNameInput">Unesi svoje ime (pamti se na ovom uređaju):</label>
-    <input type="text" id="userNameInput" placeholder="npr. Marko" maxlength="30">
-    <button class="save-btn" onclick="saveName()">SAČUVAJ I NASTAVI</button>
+    <label for="userName">Tvoje ime (za log otvaranja — pamti se na ovom uređaju):</label>
+    <input type="text" id="userName" placeholder="npr. Marko" autocomplete="off">
+    <button class="save-btn" onclick="saveName()">Sačuvaj i nastavi</button>
   </div>
 
   <div id="controlsBox" style="display:none;">
@@ -72,8 +71,7 @@
         <span class="title">Boks</span>
         <span id="statusBoks" class="status">provera...</span>
       </div>
-      <button id="btnBoks" class="action-btn btn-boks" disabled onclick="triggerDoor('boks')">NEDOSTUPNO</button>
-      <div id="msgBoks" class="sub-msg"></div>
+      <button id="btnBoks" class="action-btn btn-boks" onclick="triggerDoor('boks')">OTVORI / ZATVORI BOKS</button>
     </div>
 
     <div class="card">
@@ -81,8 +79,7 @@
         <span class="title">Zajednička kapija</span>
         <span id="statusKapija" class="status">provera...</span>
       </div>
-      <button id="btnKapija" class="action-btn btn-kapija" disabled onclick="triggerDoor('kapija')">NEDOSTUPNO</button>
-      <div id="msgKapija" class="sub-msg"></div>
+      <button id="btnKapija" class="action-btn btn-kapija" onclick="triggerDoor('kapija')">OTVORI / ZATVORI KAPIJU</button>
     </div>
   </div>
 
@@ -97,7 +94,6 @@
     boks: {
       btnId: "btnBoks",
       statusId: "statusBoks",
-      msgId: "msgBoks",
       defaultClass: "btn-boks",
       defaultText: "OTVORI / ZATVORI BOKS",
       cmdTopic: "garaza/nasa/shelly/command/switch:0",
@@ -105,9 +101,8 @@
       rpcTopic: "garaza/nasa/shelly/events/rpc",
       onlineTopic: "garaza/nasa/shelly/online",
       logTopic: "garaza/nasa/shelly/log",
-      online: false,
+      isOnline: null,
       awaitingAck: false,
-      locked: false,
       timer: null,
       resetTimer: null,
       abortCtrl: null
@@ -115,7 +110,6 @@
     kapija: {
       btnId: "btnKapija",
       statusId: "statusKapija",
-      msgId: "msgKapija",
       defaultClass: "btn-kapija",
       defaultText: "OTVORI / ZATVORI KAPIJU",
       cmdTopic: "garaza/zajednicka/shelly/command/switch:0",
@@ -123,29 +117,32 @@
       rpcTopic: "garaza/zajednicka/shelly/events/rpc",
       onlineTopic: "garaza/zajednicka/shelly/online",
       logTopic: "garaza/zajednicka/shelly/log/mi",
-      online: false,
+      isOnline: null,
       awaitingAck: false,
-      locked: false,
       timer: null,
       resetTimer: null,
       abortCtrl: null
     }
   };
-
   let mqttClient = null;
-  let brokerConnected = false;
 
-  function parseUrlParams() {
-    const hashStr = window.location.hash ? window.location.hash.substring(1) : "";
-    const searchStr = window.location.search ? window.location.search.substring(1) : "";
-    const hashParams = new URLSearchParams(hashStr);
-    const searchParams = new URLSearchParams(searchStr);
+  function parseHashParams() {
+    let tok = "";
+    let usr = "";
 
-    const rawTok = hashParams.get("token") || searchParams.get("token") || "";
-    const tok = rawTok.trim().replace(/^FlespiToken\s+/i, "");
+    if (window.location.hash && window.location.hash.length > 1) {
+      const hParams = new URLSearchParams(window.location.hash.substring(1));
+      tok = hParams.get("token") || "";
+      usr = hParams.get("ime") || hParams.get("name") || "";
+    }
+    if (!tok && window.location.search && window.location.search.length > 1) {
+      const sParams = new URLSearchParams(window.location.search.substring(1));
+      tok = sParams.get("token") || "";
+      if (!usr) usr = sParams.get("ime") || sParams.get("name") || "";
+    }
 
-    const rawUsr = hashParams.get("ime") || hashParams.get("name") || searchParams.get("ime") || searchParams.get("name") || "";
-    const usr = rawUsr.trim();
+    tok = tok.trim().replace(/^FlespiToken\s+/i, "");
+    usr = usr.trim();
 
     let changed = false;
     if (tok) {
@@ -169,28 +166,27 @@
     return (localStorage.getItem(NAME_KEY) || "").trim();
   }
 
-  function saveName() {
-    const val = document.getElementById("userNameInput").value.trim();
-    if (!val) return;
-    localStorage.setItem(NAME_KEY, val);
-    document.getElementById("nameBox").style.display = "none";
-    document.getElementById("userLabel").textContent = val;
-    startConnection();
+  function setInfo(text) {
+    document.getElementById("infoMsg").textContent = text || "";
   }
 
-  function refreshButton(doorKey) {
-    const d = DOORS[doorKey];
-    if (d.awaitingAck || d.locked) return;
-    const btn = document.getElementById(d.btnId);
-    const ready = brokerConnected && d.online && navigator.onLine;
-    btn.disabled = !ready;
-    btn.className = "action-btn " + d.defaultClass;
-    btn.textContent = ready ? d.defaultText : "NEDOSTUPNO";
+  function saveName() {
+    const usr = document.getElementById("userName").value.trim();
+    if (!usr) {
+      setInfo("Unesi svoje ime.");
+      return;
+    }
+    localStorage.setItem(NAME_KEY, usr);
+    setInfo("");
+    document.getElementById("nameBox").style.display = "none";
+    document.getElementById("userBadge").textContent = usr;
+    document.getElementById("controlsBox").style.display = "block";
+    connectMqtt();
   }
 
   function setOnlineBadge(doorKey, isOnline) {
     const d = DOORS[doorKey];
-    d.online = isOnline;
+    d.isOnline = isOnline;
     const el = document.getElementById(d.statusId);
     if (isOnline) {
       el.textContent = "online";
@@ -199,54 +195,60 @@
       el.textContent = "offline";
       el.className = "status off";
     }
-    refreshButton(doorKey);
+    if (!d.awaitingAck && !d.resetTimer) {
+      const btn = document.getElementById(d.btnId);
+      btn.disabled = !isOnline;
+      btn.className = "action-btn " + d.defaultClass;
+      btn.textContent = isOnline ? d.defaultText : "NEDOSTUPNO";
+    }
   }
 
-  function clearDoorTimers(d) {
+  function resetButton(doorKey) {
+    const d = DOORS[doorKey];
+    const btn = document.getElementById(d.btnId);
+    d.awaitingAck = false;
     if (d.timer) { clearTimeout(d.timer); d.timer = null; }
     if (d.resetTimer) { clearTimeout(d.resetTimer); d.resetTimer = null; }
     if (d.abortCtrl) { try { d.abortCtrl.abort(); } catch (e) {} d.abortCtrl = null; }
+    setInfo("");
+    if (d.isOnline === false) {
+      btn.disabled = true;
+      btn.className = "action-btn " + d.defaultClass;
+      btn.textContent = "NEDOSTUPNO";
+    } else {
+      btn.disabled = false;
+      btn.className = "action-btn " + d.defaultClass;
+      btn.textContent = d.defaultText;
+    }
   }
 
   function confirmDoorAck(doorKey) {
     const d = DOORS[doorKey];
     if (!d.awaitingAck) return;
     d.awaitingAck = false;
-    d.locked = true;
-    clearDoorTimers(d);
-
+    if (d.timer) { clearTimeout(d.timer); d.timer = null; }
+    setInfo("");
     const btn = document.getElementById(d.btnId);
-    document.getElementById(d.msgId).textContent = "";
     btn.disabled = false;
     btn.className = "action-btn btn-ok";
     btn.textContent = "VRATA POKRENUTA ✓";
-
-    d.resetTimer = setTimeout(() => {
-      d.locked = false;
-      refreshButton(doorKey);
-    }, 1200);
+    d.resetTimer = setTimeout(() => resetButton(doorKey), 1200);
   }
 
-  function startConnection() {
+  function connectMqtt() {
     const token = getToken();
     if (!token) {
       document.getElementById("controlsBox").style.display = "none";
-      document.getElementById("infoMsg").textContent = "Pristup je moguć samo preko pozivnog linka.";
+      setInfo("Nemate pravo pristupa.");
       return;
     }
 
-    const usr = getUserName();
-    if (usr) {
-      document.getElementById("userLabel").textContent = usr;
-    }
-
-    document.getElementById("infoMsg").textContent = "";
     document.getElementById("controlsBox").style.display = "block";
-
     if (mqttClient) {
       try { mqttClient.end(true); } catch (e) {}
     }
 
+    setInfo("Povezivanje...");
     mqttClient = mqtt.connect("wss://mqtt.flespi.io:443", {
       username: token,
       clientId: "nasa_web_" + Math.random().toString(16).slice(2, 10),
@@ -256,26 +258,12 @@
     });
 
     mqttClient.on("connect", () => {
-      brokerConnected = true;
+      setInfo("");
       const topics = [
         DOORS.boks.statusTopic, DOORS.boks.rpcTopic, DOORS.boks.onlineTopic,
         DOORS.kapija.statusTopic, DOORS.kapija.rpcTopic, DOORS.kapija.onlineTopic
       ];
       mqttClient.subscribe(topics, { qos: 0 });
-      refreshButton("boks");
-      refreshButton("kapija");
-    });
-
-    mqttClient.on("offline", () => {
-      brokerConnected = false;
-      refreshButton("boks");
-      refreshButton("kapija");
-    });
-
-    mqttClient.on("close", () => {
-      brokerConnected = false;
-      refreshButton("boks");
-      refreshButton("kapija");
     });
 
     mqttClient.on("message", (topic, payload) => {
@@ -305,16 +293,14 @@
       }
     });
 
-    mqttClient.on("error", () => {
-      brokerConnected = false;
-      refreshButton("boks");
-      refreshButton("kapija");
+    mqttClient.on("error", (err) => {
+      setInfo("MQTT greška: " + (err && err.message ? err.message : "proveri token"));
     });
   }
 
   async function publishRestMqtt(topic, payloadStr, token, signal) {
     const encodedTopic = topic.split("/").map(encodeURIComponent).join("/");
-    const url = "https://flespi.io/mqtt/messages/" + encodedTopic;
+    const url = "https://flespi.io" + "/mqtt/messages/" + encodedTopic;
     const res = await fetch(url, {
       method: "POST",
       headers: {
@@ -331,18 +317,19 @@
 
   async function triggerDoor(doorKey) {
     const token = getToken();
-    if (!token) return;
+    if (!token) {
+      setInfo("Nemate pravo pristupa.");
+      return;
+    }
 
     const d = DOORS[doorKey];
-    if (d.awaitingAck || d.locked || !brokerConnected || !d.online) return;
+    if (d.awaitingAck || d.isOnline === false) return;
 
-    clearDoorTimers(d);
+    if (d.resetTimer) { clearTimeout(d.resetTimer); d.resetTimer = null; }
     d.awaitingAck = true;
+    setInfo("");
 
     const btn = document.getElementById(d.btnId);
-    const msgEl = document.getElementById(d.msgId);
-    msgEl.textContent = "";
-
     btn.disabled = true;
     btn.className = "action-btn btn-sending";
     btn.textContent = "SLANJE...";
@@ -353,19 +340,12 @@
     d.timer = setTimeout(() => {
       if (!d.awaitingAck) return;
       d.awaitingAck = false;
-      d.locked = true;
       try { controller.abort(); } catch (e) {}
-
       btn.disabled = false;
       btn.className = "action-btn btn-sending";
       btn.textContent = "NEMA POVRATNOG SIGNALA";
-      msgEl.textContent = "Komanda je poslata — proverite da li se vrata pomeraju.";
-
-      d.resetTimer = setTimeout(() => {
-        d.locked = false;
-        msgEl.textContent = "";
-        refreshButton(doorKey);
-      }, 3000);
+      setInfo("Komanda je poslata — proverite da li se vrata pomeraju.");
+      d.resetTimer = setTimeout(() => resetButton(doorKey), 3000);
     }, ACK_TIMEOUT_MS);
 
     try {
@@ -386,19 +366,12 @@
     } catch (e) {
       if (d.awaitingAck) {
         d.awaitingAck = false;
-        d.locked = true;
-        clearDoorTimers(d);
-
+        if (d.timer) { clearTimeout(d.timer); d.timer = null; }
         btn.disabled = false;
         btn.className = "action-btn btn-err";
         btn.textContent = "GREŠKA VEZE — POKUŠAJ PONOVO";
-        msgEl.textContent = "Klik nije stigao do servera — proverite internet.";
-
-        d.resetTimer = setTimeout(() => {
-          d.locked = false;
-          msgEl.textContent = "";
-          refreshButton(doorKey);
-        }, 2500);
+        setInfo("Klik nije stigao do servera — proverite internet.");
+        d.resetTimer = setTimeout(() => resetButton(doorKey), 2500);
       }
     }
   }
@@ -406,32 +379,22 @@
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && getToken()) {
       if (!mqttClient || !mqttClient.connected) {
-        startConnection();
+        connectMqtt();
       }
     }
   });
 
-  window.addEventListener("offline", () => {
-    refreshButton("boks");
-    refreshButton("kapija");
-  });
-
-  window.addEventListener("online", () => {
-    if (getToken() && (!mqttClient || !mqttClient.connected)) {
-      startConnection();
+  parseHashParams();
+  if (getToken()) {
+    const usr = getUserName();
+    if (!usr) {
+      document.getElementById("nameBox").style.display = "block";
     } else {
-      refreshButton("boks");
-      refreshButton("kapija");
+      document.getElementById("userBadge").textContent = usr;
+      connectMqtt();
     }
-  });
-
-  parseUrlParams();
-  if (!getToken()) {
-    document.getElementById("infoMsg").textContent = "Pristup je moguć samo preko pozivnog linka.";
-  } else if (!getUserName()) {
-    document.getElementById("nameBox").style.display = "block";
   } else {
-    startConnection();
+    setInfo("Nemate pravo pristupa.");
   }
 </script>
 </body>
