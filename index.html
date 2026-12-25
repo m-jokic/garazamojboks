@@ -142,6 +142,9 @@
       min-height: 22px;
       line-height: 1.35;
     }
+    .debug-msg.warn {
+      color: #fbbf24;
+    }
     .hidden { display: none; }
   </style>
 </head>
@@ -218,6 +221,7 @@
       controlCard.classList.remove('hidden');
       loadMqttLibrary();
     }
+
     function sanitizeText(str) {
       return str
         .replace(/č|ć/gi, 'c')
@@ -277,11 +281,11 @@
 
     function loadMqttLibrary() {
       const s = document.createElement('script');
-      s.src = 'https://unpkg.com' + '/mqtt@5.10.1/dist/mqtt.min.js';
+      s.src = 'https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js';
       s.onload = startApp;
       s.onerror = () => {
         const s2 = document.createElement('script');
-        s2.src = 'https://jsdelivr.net' + '/npm/mqtt@5.10.1/dist/mqtt.min.js';
+        s2.src = 'https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js';
         s2.onload = startApp;
         s2.onerror = () => {
           const connEl = document.getElementById('connStatus');
@@ -316,9 +320,11 @@
           debugEl: document.getElementById('debugNasa'),
           deviceOk: false,
           awaitingAck: false,
+          brokerAcked: false,
+          brokerTimeout: null,
+          wakeTimer: null,
           ackTimeout: null,
           resetBtnTimeout: null,
-          abortCtrl: null,
           klikSeq: 0
         },
         zajednicka: {
@@ -333,12 +339,28 @@
           debugEl: document.getElementById('debugZajednicka'),
           deviceOk: false,
           awaitingAck: false,
+          brokerAcked: false,
+          brokerTimeout: null,
+          wakeTimer: null,
           ackTimeout: null,
           resetBtnTimeout: null,
-          abortCtrl: null,
           klikSeq: 0
         }
       };
+
+      function setDebug(t, msg, isWarn) {
+        t.debugEl.textContent = msg || '';
+        t.debugEl.className = isWarn ? 'debug-msg warn' : 'debug-msg';
+      }
+
+      function clearTargetTimers(t) {
+        clearTimeout(t.brokerTimeout);
+        clearTimeout(t.wakeTimer);
+        clearTimeout(t.ackTimeout);
+        t.brokerTimeout = null;
+        t.wakeTimer = null;
+        t.ackTimeout = null;
+      }
 
       function updateButtonAvailability(key) {
         const t = targets[key];
@@ -366,8 +388,8 @@
           t.devEl.className = 'sub-status error';
           if (t.awaitingAck) {
             t.awaitingAck = false;
-            clearTimeout(t.ackTimeout);
-            if (t.abortCtrl) { try { t.abortCtrl.abort(); } catch (e) {} t.abortCtrl = null; }
+            t.brokerAcked = false;
+            clearTargetTimers(t);
           }
           updateButtonAvailability(key);
         });
@@ -377,32 +399,34 @@
         const t = targets[key];
         if (!t.awaitingAck || seq !== t.klikSeq) return;
         t.awaitingAck = false;
-        clearTimeout(t.ackTimeout);
+        t.brokerAcked = false;
+        clearTargetTimers(t);
         clearTimeout(t.resetBtnTimeout);
 
-        t.debugEl.textContent = '';
+        setDebug(t, '', false);
         t.btnEl.disabled = false;
         t.btnEl.className = 'btn-success';
-        t.btnEl.textContent = 'RELEJ PRIMIO ✓';
+        t.btnEl.textContent = 'OK — POKRENUTO ✓';
 
         t.resetBtnTimeout = setTimeout(() => {
           t.resetBtnTimeout = null;
           updateButtonAvailability(key);
-        }, 1200);
+        }, 2000);
       }
 
-      function publishRestMqtt(topic, payloadStr, signal) {
-        const encodedTopic = topic.split('/').map(encodeURIComponent).join('/');
-        const url = 'https://flespi.io' + '/mqtt/messages/' + encodedTopic;
-        return fetch(url, {
-          method: 'POST',
-          headers: {
-            'Authorization': 'FlespiToken ' + token,
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify([{ payload: payloadStr, qos: 0, retain: false }]),
-          signal: signal
-        });
+      function prikaziEksterniPokret(key) {
+        const t = targets[key];
+        if (t.awaitingAck || t.resetBtnTimeout) return;
+        t.btnEl.disabled = true;
+        t.btnEl.className = 'btn-success';
+        t.btnEl.textContent = 'VRATA SU POKRENUTA';
+        setDebug(t, 'Vrata su upravo pokrenuta.', true);
+
+        t.resetBtnTimeout = setTimeout(() => {
+          t.resetBtnTimeout = null;
+          setDebug(t, '', false);
+          updateButtonAvailability(key);
+        }, 2500);
       }
 
       const client = mqtt.connect('wss://mqtt.flespi.io', {
@@ -410,7 +434,7 @@
         password: '',
         clientId: lockedDeviceId,
         clean: true,
-        connectTimeout: 10000,
+        connectTimeout: 8000,
         reconnectPeriod: 1500
       });
 
@@ -432,11 +456,11 @@
         connEl.textContent = 'Server: Online';
         connEl.className = 'status-badge connected';
         Object.values(targets).forEach((t) => {
-          if (!t.awaitingAck && !t.resetBtnTimeout) t.debugEl.textContent = '';
+          if (!t.awaitingAck && !t.resetBtnTimeout) setDebug(t, '', false);
         });
         updateAllButtons();
         client.subscribe(allTopics, { qos: 0 }, (err) => {
-          if (err) targets.nasa.debugEl.textContent = 'Greška pretplate: ' + err.message;
+          if (err) setDebug(targets.nasa, 'Greška pretplate: ' + err.message, false);
         });
       });
 
@@ -445,7 +469,7 @@
 
       client.on('error', (err) => {
         setDisconnectedState('Greška konekcije');
-        targets.nasa.debugEl.textContent = 'MQTT greška: ' + (err ? err.message : 'Nepoznato');
+        setDebug(targets.nasa, 'MQTT greška: ' + (err ? err.message : 'Nepoznato'), false);
       });
 
       window.addEventListener('offline', () => {
@@ -461,6 +485,7 @@
           client.reconnect();
         }
       });
+
       client.on('message', (topic, message, packet) => {
         const payload = message.toString();
         const isRetained = Boolean(packet && packet.retain);
@@ -477,117 +502,142 @@
               t.deviceOk = false;
               t.devEl.textContent = t.label + ': Offline';
               t.devEl.className = 'sub-status error';
+              if (t.awaitingAck) {
+                t.awaitingAck = false;
+                t.brokerAcked = false;
+                clearTargetTimers(t);
+                t.btnEl.disabled = false;
+                t.btnEl.className = 'btn-fail';
+                t.btnEl.textContent = 'UREĐAJ OFFLINE';
+                setDebug(t, 'Uređaj je izgubio vezu.', false);
+                t.resetBtnTimeout = setTimeout(() => {
+                  t.resetBtnTimeout = null;
+                  setDebug(t, '', false);
+                  updateButtonAvailability(key);
+                }, 2500);
+                return;
+              }
             }
             updateButtonAvailability(key);
             return;
           }
 
-          if (isRetained || !t.awaitingAck) return;
+          if (isRetained) return;
 
+          let triggered = false;
           if (topic === t.topicStatus) {
             try {
               const data = JSON.parse(payload);
-              if (data.output === true) {
-                potvrdiPrijem(key, t.klikSeq);
+              if (data.output === true) triggered = true;
+            } catch (e) {}
+          } else if (topic === t.topicEvents) {
+            try {
+              const rpc = JSON.parse(payload);
+              if (rpc.method === 'NotifyStatus' && rpc.params && rpc.params['switch:0'] && rpc.params['switch:0'].output === true) {
+                triggered = true;
               }
             } catch (e) {}
           }
 
-          if (topic === t.topicEvents) {
-            try {
-              const rpc = JSON.parse(payload);
-              if (rpc.method === 'NotifyStatus' && rpc.params && rpc.params['switch:0'] && rpc.params['switch:0'].output === true) {
-                potvrdiPrijem(key, t.klikSeq);
-              }
-            } catch (e) {}
+          if (triggered) {
+            if (t.awaitingAck) {
+              potvrdiPrijem(key, t.klikSeq);
+            } else {
+              prikaziEksterniPokret(key);
+            }
           }
         });
       });
 
-      window.sendCommand = async function(key) {
+      window.sendCommand = function(key) {
         const t = targets[key];
-        if (!t || t.awaitingAck || !serverOk || !t.deviceOk || !navigator.onLine) return;
+        if (!t || t.awaitingAck || t.resetBtnTimeout || !serverOk || !t.deviceOk || !navigator.onLine) return;
 
         if (!client.connected) {
+          setDisconnectedState('Server: Offline');
           try { client.reconnect(); } catch (e) {}
+          return;
         }
 
         const seq = ++t.klikSeq;
-        clearTimeout(t.ackTimeout);
+        clearTargetTimers(t);
         clearTimeout(t.resetBtnTimeout);
-        if (t.abortCtrl) { try { t.abortCtrl.abort(); } catch (e) {} }
         t.resetBtnTimeout = null;
         t.awaitingAck = true;
-        t.debugEl.textContent = '';
+        t.brokerAcked = false;
+        setDebug(t, '', false);
 
         t.btnEl.disabled = true;
         t.btnEl.className = 'btn-sending';
-        t.btnEl.textContent = 'SLANJE...';
+        t.btnEl.textContent = 'ŠALJEM KOMANDU...';
 
-        const ctrl = new AbortController();
-        t.abortCtrl = ctrl;
+        t.brokerTimeout = setTimeout(() => {
+          if (!t.awaitingAck || t.brokerAcked || seq !== t.klikSeq) return;
+          t.awaitingAck = false;
+          clearTargetTimers(t);
+          t.btnEl.disabled = false;
+          t.btnEl.className = 'btn-fail';
+          t.btnEl.textContent = 'NEMA VEZE — POKUŠAJ PONOVO';
+          setDebug(t, 'Klik nije stigao do servera — proverite internet.', false);
+
+          t.resetBtnTimeout = setTimeout(() => {
+            t.resetBtnTimeout = null;
+            setDebug(t, '', false);
+            updateButtonAvailability(key);
+          }, 2500);
+        }, 2500);
+
+        t.wakeTimer = setTimeout(() => {
+          if (!t.awaitingAck || seq !== t.klikSeq) return;
+          t.btnEl.textContent = 'UREĐAJ SE BUDI, SAČEKAJTE...';
+          setDebug(t, 'Uređaj je u režimu štednje — sačekajte trenutak.', true);
+        }, 1500);
 
         t.ackTimeout = setTimeout(() => {
           if (!t.awaitingAck || seq !== t.klikSeq) return;
           t.awaitingAck = false;
-          try { ctrl.abort(); } catch (e) {}
+          t.brokerAcked = false;
+          clearTargetTimers(t);
           t.btnEl.disabled = false;
           t.btnEl.className = 'btn-sending';
-          t.btnEl.textContent = 'NEMA POVRATNOG SIGNALA';
-          t.debugEl.textContent = 'Komanda je poslata — proverite da li se vrata pomeraju.';
+          t.btnEl.textContent = 'NEMA ODGOVORA — PROVERI VRATA';
+          setDebug(t, 'Proverite da li su vrata krenula pre ponovnog klika.', true);
 
           t.resetBtnTimeout = setTimeout(() => {
             t.resetBtnTimeout = null;
-            t.debugEl.textContent = '';
+            setDebug(t, '', false);
             updateButtonAvailability(key);
-          }, 3000);
-        }, 7000);
+          }, 3500);
+        }, 8000);
 
-        try {
-          const res = await publishRestMqtt(t.topicCmd, 'on', ctrl.signal);
-          if (!res.ok) {
-            if (t.awaitingAck && seq === t.klikSeq) {
-              t.awaitingAck = false;
-              clearTimeout(t.ackTimeout);
-              t.btnEl.disabled = false;
-              t.btnEl.className = 'btn-fail';
-              t.btnEl.textContent = 'GREŠKA SERVERA — POKUŠAJ PONOVO';
-              t.debugEl.textContent = 'Greška slanja (HTTP ' + res.status + ').';
-              t.resetBtnTimeout = setTimeout(() => {
-                t.resetBtnTimeout = null;
-                t.debugEl.textContent = '';
-                updateButtonAvailability(key);
-              }, 2500);
-            }
+        client.publish(t.topicCmd, 'on', { qos: 1, retain: false }, (err) => {
+          if (!t.awaitingAck || seq !== t.klikSeq) return;
+          clearTimeout(t.brokerTimeout);
+          t.brokerTimeout = null;
+
+          if (err) {
+            t.awaitingAck = false;
+            clearTargetTimers(t);
+            t.btnEl.disabled = false;
+            t.btnEl.className = 'btn-fail';
+            t.btnEl.textContent = 'NEMA VEZE — POKUŠAJ PONOVO';
+            setDebug(t, 'Greška pri slanju ka serveru.', false);
+            t.resetBtnTimeout = setTimeout(() => {
+              t.resetBtnTimeout = null;
+              setDebug(t, '', false);
+              updateButtonAvailability(key);
+            }, 2500);
             return;
           }
 
-          if (t.awaitingAck && seq === t.klikSeq) {
-            t.btnEl.textContent = 'POSLATO — ČEKAM ODZIV...';
-          }
-
+          t.brokerAcked = true;
           const logPayload = JSON.stringify({
             ko: devInfo.ko,
             uredjaj: devInfo.uredjaj,
             izvor: 'mi'
           });
-          publishRestMqtt(t.topicLog, logPayload).catch(() => {});
-        } catch (err) {
-          if (err && err.name === 'AbortError') return;
-          if (t.awaitingAck && seq === t.klikSeq) {
-            t.awaitingAck = false;
-            clearTimeout(t.ackTimeout);
-            t.btnEl.disabled = false;
-            t.btnEl.className = 'btn-fail';
-            t.btnEl.textContent = 'GREŠKA VEZE — POKUŠAJ PONOVO';
-            t.debugEl.textContent = 'Klik nije stigao do servera — proverite internet.';
-            t.resetBtnTimeout = setTimeout(() => {
-              t.resetBtnTimeout = null;
-              t.debugEl.textContent = '';
-              updateButtonAvailability(key);
-            }, 2500);
-          }
-        }
+          client.publish(t.topicLog, logPayload, { qos: 0, retain: false });
+        });
       };
     }
   </script>
