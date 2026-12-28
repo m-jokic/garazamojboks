@@ -193,17 +193,22 @@
   </div>
 
   <script>
-    const STORAGE_PREFIX = window.location.pathname;
-    const TOKEN_KEY = STORAGE_PREFIX + '_flespi_token';
-    const DEVICE_ID_KEY = STORAGE_PREFIX + '_flespi_client_id';
+    const NORM_PATH = window.location.pathname.replace(/\/+$/, '') || '/';
+    const TOKEN_KEY = NORM_PATH + '_flespi_token';
+    const DEVICE_ID_KEY = NORM_PATH + '_flespi_client_id';
+    const LEGACY_TOKEN_KEY = window.location.pathname + '_flespi_token';
+    const LEGACY_DEVICE_KEY = window.location.pathname + '_flespi_client_id';
 
-    let token = localStorage.getItem(TOKEN_KEY);
+    let token = (localStorage.getItem(TOKEN_KEY) || localStorage.getItem(LEGACY_TOKEN_KEY) || '').trim();
+    let lockedDeviceId = (localStorage.getItem(DEVICE_ID_KEY) || localStorage.getItem(LEGACY_DEVICE_KEY) || '').trim();
+    let hasHashToken = false;
 
     if (window.location.hash.length > 1) {
       const hashParams = new URLSearchParams(window.location.hash.substring(1));
-      if (hashParams.get('token')) {
-        token = hashParams.get('token').trim();
-        localStorage.setItem(TOKEN_KEY, token);
+      const urlTok = (hashParams.get('token') || '').trim();
+      if (urlTok) {
+        token = urlTok;
+        hasHashToken = true;
       }
       history.replaceState(null, null, window.location.pathname);
     }
@@ -211,16 +216,72 @@
     const noAccessCard = document.getElementById('noAccessCard');
     const setupCard = document.getElementById('setupCard');
     const controlCard = document.getElementById('controlCard');
-    let lockedDeviceId = localStorage.getItem(DEVICE_ID_KEY);
 
-    if (!token) {
-      noAccessCard.classList.remove('hidden');
-    } else if (!lockedDeviceId) {
-      setupCard.classList.remove('hidden');
-    } else {
-      controlCard.classList.remove('hidden');
-      loadMqttLibrary();
+    function clearStoredAuth() {
+      localStorage.removeItem(TOKEN_KEY);
+      localStorage.removeItem(LEGACY_TOKEN_KEY);
+      localStorage.removeItem(DEVICE_ID_KEY);
+      localStorage.removeItem(LEGACY_DEVICE_KEY);
+      token = '';
+      lockedDeviceId = '';
     }
+
+    function persistAuth() {
+      if (token) {
+        localStorage.setItem(TOKEN_KEY, token);
+        localStorage.setItem(LEGACY_TOKEN_KEY, token);
+      }
+      if (lockedDeviceId) {
+        localStorage.setItem(DEVICE_ID_KEY, lockedDeviceId);
+        localStorage.setItem(LEGACY_DEVICE_KEY, lockedDeviceId);
+      }
+    }
+
+    async function verifyFlespiToken(tok) {
+      if (!tok || tok.length < 16) return false;
+      try {
+        const res = await fetch('https://flespi.io/gw/channels/1499027', {
+          method: 'GET',
+          headers: { 'Authorization': 'FlespiToken ' + tok }
+        });
+        if (res.status === 401 || res.status === 403) return false;
+        return res.ok;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    async function initPage() {
+      if (!token) {
+        clearStoredAuth();
+        noAccessCard.classList.remove('hidden');
+        return;
+      }
+
+      if (!lockedDeviceId && !hasHashToken) {
+        clearStoredAuth();
+        noAccessCard.classList.remove('hidden');
+        return;
+      }
+
+      const valid = await verifyFlespiToken(token);
+      if (valid === false) {
+        clearStoredAuth();
+        noAccessCard.classList.remove('hidden');
+        return;
+      }
+
+      persistAuth();
+
+      if (!lockedDeviceId) {
+        setupCard.classList.remove('hidden');
+      } else {
+        controlCard.classList.remove('hidden');
+        loadMqttLibrary();
+      }
+    }
+
+    initPage();
 
     function sanitizeText(str) {
       return str
@@ -250,6 +311,12 @@
       const rawDevice = document.getElementById('deviceModelInput').value.trim();
       const errEl = document.getElementById('setupError');
 
+      if (!token) {
+        setupCard.classList.add('hidden');
+        noAccessCard.classList.remove('hidden');
+        return;
+      }
+
       const cleanUser = sanitizeText(rawUser);
       const cleanDevice = sanitizeText(rawDevice);
 
@@ -272,7 +339,7 @@
 
       const rand = Math.random().toString(36).substring(2, 6);
       lockedDeviceId = cleanUser + '-' + cleanDevice + '-' + os + '-' + rand;
-      localStorage.setItem(DEVICE_ID_KEY, lockedDeviceId);
+      persistAuth();
 
       setupCard.classList.add('hidden');
       controlCard.classList.remove('hidden');
@@ -305,7 +372,7 @@
       connEl.textContent = 'Server: Povezivanje...';
 
       let serverOk = false;
-      let connectedAt = 0;
+      let subscribedAt = 0;
       const devInfo = parseDeviceInfo(lockedDeviceId);
 
       const targets = {
@@ -320,6 +387,7 @@
           devEl: document.getElementById('devStatusNasa'),
           debugEl: document.getElementById('debugNasa'),
           deviceOk: false,
+          lastOutput: null,
           awaitingAck: false,
           brokerAcked: false,
           cmdSentAt: 0,
@@ -340,6 +408,7 @@
           devEl: document.getElementById('devStatusZajednicka'),
           debugEl: document.getElementById('debugZajednicka'),
           deviceOk: false,
+          lastOutput: null,
           awaitingAck: false,
           brokerAcked: false,
           cmdSentAt: 0,
@@ -387,6 +456,7 @@
         Object.keys(targets).forEach((key) => {
           const t = targets[key];
           t.deviceOk = false;
+          t.lastOutput = null;
           t.devEl.textContent = t.label + ': Offline';
           t.devEl.className = 'sub-status error';
           if (t.awaitingAck) {
@@ -456,15 +526,19 @@
           return;
         }
         serverOk = true;
-        connectedAt = Date.now();
         connEl.textContent = 'Server: Online';
         connEl.className = 'status-badge connected';
         Object.values(targets).forEach((t) => {
+          t.lastOutput = null;
           if (!t.awaitingAck && !t.resetBtnTimeout) setDebug(t, '', false);
         });
         updateAllButtons();
         client.subscribe(allTopics, { qos: 0 }, (err) => {
-          if (err) setDebug(targets.nasa, 'Greška pretplate: ' + err.message, false);
+          if (err) {
+            setDebug(targets.nasa, 'Greška pretplate: ' + err.message, false);
+          } else {
+            subscribedAt = Date.now();
+          }
         });
       });
 
@@ -472,8 +546,17 @@
       client.on('close', () => setDisconnectedState('Server: Offline'));
 
       client.on('error', (err) => {
+        const msg = err ? String(err.message || '') : '';
+        if (/not authorized|bad username|connack.*4|connack.*5/i.test(msg)) {
+          try { client.end(true); } catch (e) {}
+          clearStoredAuth();
+          controlCard.classList.add('hidden');
+          setupCard.classList.add('hidden');
+          noAccessCard.classList.remove('hidden');
+          return;
+        }
         setDisconnectedState('Greška konekcije');
-        setDebug(targets.nasa, 'MQTT greška: ' + (err ? err.message : 'Nepoznato'), false);
+        setDebug(targets.nasa, 'MQTT greška: ' + (msg || 'Nepoznato'), false);
       });
 
       window.addEventListener('offline', () => {
@@ -485,8 +568,13 @@
       });
 
       document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible' && !client.connected && navigator.onLine) {
-          client.reconnect();
+        if (document.visibilityState === 'visible') {
+          Object.values(targets).forEach((t) => {
+            t.lastOutput = null;
+          });
+          if (!client.connected && navigator.onLine) {
+            client.reconnect();
+          }
         }
       });
 
@@ -505,6 +593,7 @@
               t.devEl.className = 'sub-status connected';
             } else {
               t.deviceOk = false;
+              t.lastOutput = null;
               t.devEl.textContent = t.label + ': Offline';
               t.devEl.className = 'sub-status error';
               if (t.awaitingAck) {
@@ -527,35 +616,45 @@
             return;
           }
 
-          if (isRetained) return;
+          let currentOutput = null;
+          let isRpcTrigger = false;
 
-          // Ignoriši eventualni zaostali paket iz bafera u prve 1.2s nakon povezivanja
-          if (now - connectedAt < 1200) return;
-
-          let triggered = false;
           if (topic === t.topicStatus) {
             try {
               const data = JSON.parse(payload);
-              if (data.output === true) triggered = true;
+              if (typeof data.output === 'boolean') {
+                currentOutput = data.output;
+              }
             } catch (e) {}
           } else if (topic === t.topicEvents) {
             try {
               const rpc = JSON.parse(payload);
-              if (rpc.method === 'NotifyStatus' && rpc.params && rpc.params['switch:0'] && rpc.params['switch:0'].output === true) {
-                triggered = true;
+              if (rpc.method === 'NotifyStatus' && rpc.params && rpc.params['switch:0'] && typeof rpc.params['switch:0'].output === 'boolean') {
+                currentOutput = rpc.params['switch:0'].output;
+                isRpcTrigger = (currentOutput === true);
               }
             } catch (e) {}
           }
 
-          if (triggered) {
-            if (t.awaitingAck) {
-              // Prihvati potvrdu samo ako je broker već potvrdio našu komandu i prošlo je bar 80ms
-              if (t.brokerAcked && (now - t.cmdSentAt) >= 80) {
-                potvrdiPrijem(key, t.klikSeq);
-              }
-            } else {
-              prikaziEksterniPokret(key);
+          if (currentOutput === null) return;
+
+          if (isRetained || subscribedAt === 0 || (now - subscribedAt) < 1500) {
+            t.lastOutput = currentOutput;
+            return;
+          }
+
+          const prevOutput = t.lastOutput;
+          t.lastOutput = currentOutput;
+
+          const risingEdge = (currentOutput === true) && (prevOutput === false || (prevOutput === null && isRpcTrigger));
+          if (!risingEdge) return;
+
+          if (t.awaitingAck) {
+            if (t.brokerAcked && (now - t.cmdSentAt) >= 120) {
+              potvrdiPrijem(key, t.klikSeq);
             }
+          } else {
+            prikaziEksterniPokret(key);
           }
         });
       });
@@ -577,6 +676,7 @@
         t.awaitingAck = true;
         t.brokerAcked = false;
         t.cmdSentAt = Date.now();
+        t.lastOutput = false;
         setDebug(t, '', false);
 
         t.btnEl.disabled = true;
