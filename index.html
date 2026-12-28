@@ -415,47 +415,29 @@
           t.lastOutput = null;
           t.devEl.textContent = t.label + ': Offline';
           t.devEl.className = 'sub-status error';
-          if (t.awaitingAck) {
-            t.awaitingAck = false;
-            t.brokerAcked = false;
-            clearTargetTimers(t);
-          }
+          if (t.awaitingAck) kraj(key, NEPOZNATO, 'btn-fail', 5000);
           updateButtonAvailability(key);
         });
       }
 
-      function potvrdiPrijem(key, seq) {
+      function kraj(key, tekst, klasa, ms) {
         const t = targets[key];
-        if (!t.awaitingAck || seq !== t.klikSeq) return;
         t.awaitingAck = false;
-        t.brokerAcked = false;
         clearTargetTimers(t);
         clearTimeout(t.resetBtnTimeout);
-
+        if (t.mid !== null) { const m = t.mid; t.mid = null; client.removeOutgoingMessage(m); }
         setDebug(t, '', false);
         t.btnEl.disabled = false;
-        t.btnEl.className = 'btn-success';
-        t.btnEl.textContent = 'OK — POKRENUTO ✓';
-
-        t.resetBtnTimeout = setTimeout(() => {
-          t.resetBtnTimeout = null;
-          updateButtonAvailability(key);
-        }, 2000);
+        t.btnEl.className = klasa;
+        t.btnEl.textContent = tekst;
+        t.resetBtnTimeout = setTimeout(() => { t.resetBtnTimeout = null; updateButtonAvailability(key); }, ms);
       }
+      const NEPOZNATO = 'Nepoznato, pogledaj vrata pre novog klika';
+      const NIJE = 'Nije poslato, pokušaj ponovo';
 
       function prikaziEksterniPokret(key) {
-        const t = targets[key];
-        if (t.awaitingAck || t.resetBtnTimeout) return;
-        t.btnEl.disabled = true;
-        t.btnEl.className = 'btn-success';
-        t.btnEl.textContent = 'VRATA SU POKRENUTA';
-        setDebug(t, 'Vrata su upravo pokrenuta.', true);
-
-        t.resetBtnTimeout = setTimeout(() => {
-          t.resetBtnTimeout = null;
-          setDebug(t, '', false);
-          updateButtonAvailability(key);
-        }, 2500);
+        if (targets[key].awaitingAck || targets[key].resetBtnTimeout) return;
+        kraj(key, 'Neko drugi: vrata pokrenuta/zaustavljena', 'btn-success', 2500);
       }
 
       const client = mqtt.connect('wss://mqtt.flespi.io', {
@@ -464,7 +446,8 @@
         clientId: lockedDeviceId,
         clean: true,
         connectTimeout: 8000,
-        reconnectPeriod: 1500
+        reconnectPeriod: 1500,
+        queueQoSZero: false
       });
 
       const allTopics = [
@@ -475,6 +458,11 @@
         targets.zajednicka.topicEvents,
         targets.zajednicka.topicOnline
       ];
+      Object.values(targets).forEach((t) => {
+        t.mid = null;
+        t.src = t.topicCmd.split('/command/')[0] + '/events/web/' + lockedDeviceId;
+        allTopics.push(t.src + '/rpc');
+      });
 
       client.on('connect', () => {
         if (!navigator.onLine) {
@@ -538,6 +526,18 @@
         Object.keys(targets).forEach((key) => {
           const t = targets[key];
 
+          if (topic === t.src + '/rpc') {
+            try {
+              const r = JSON.parse(payload);
+              if (t.awaitingAck && r.id === t.rpcId) {
+                t.mid = null;
+                if (r.error) kraj(key, NIJE, 'btn-fail', 3000);
+                else kraj(key, 'Vrata pokrenuta/zaustavljena ✓', 'btn-success', 2000);
+              }
+            } catch (e) {}
+            return;
+          }
+
           if (topic === t.topicOnline) {
             if (payload === 'true') {
               t.deviceOk = true;
@@ -549,18 +549,7 @@
               t.devEl.textContent = t.label + ': Offline';
               t.devEl.className = 'sub-status error';
               if (t.awaitingAck) {
-                t.awaitingAck = false;
-                t.brokerAcked = false;
-                clearTargetTimers(t);
-                t.btnEl.disabled = false;
-                t.btnEl.className = 'btn-fail';
-                t.btnEl.textContent = 'UREĐAJ OFFLINE';
-                setDebug(t, 'Uređaj je izgubio vezu.', false);
-                t.resetBtnTimeout = setTimeout(() => {
-                  t.resetBtnTimeout = null;
-                  setDebug(t, '', false);
-                  updateButtonAvailability(key);
-                }, 2500);
+                kraj(key, NEPOZNATO, 'btn-fail', 5000);
                 return;
               }
             }
@@ -605,109 +594,34 @@
 
           const risingEdge = currentOutput === true && (wasOutput === false || (wasOutput === null && isLiveEvent));
 
-          if (risingEdge) {
-            if (t.awaitingAck) {
-              if (t.brokerAcked && (now - t.cmdSentAt) >= 80) {
-                potvrdiPrijem(key, t.klikSeq);
-              }
-            } else {
-              prikaziEksterniPokret(key);
-            }
-          }
+          if (risingEdge) prikaziEksterniPokret(key);
         });
       });
 
       window.sendCommand = function(key) {
         const t = targets[key];
-        if (!t || t.awaitingAck || t.resetBtnTimeout || !serverOk || !t.deviceOk || !navigator.onLine) return;
+        if (!t || t.awaitingAck || Date.now() - t.cmdSentAt < 1500 || !t.deviceOk) return;
+        if (!client.connected || !navigator.onLine) { kraj(key, NIJE, 'btn-fail', 3000); return; }
 
-        if (!client.connected) {
-          setDisconnectedState('Server: Offline');
-          try { client.reconnect(); } catch (e) {}
-          return;
-        }
-
-        const seq = ++t.klikSeq;
-        clearTargetTimers(t);
         clearTimeout(t.resetBtnTimeout);
         t.resetBtnTimeout = null;
         t.awaitingAck = true;
-        t.brokerAcked = false;
-        t.lastOutput = false;
         t.cmdSentAt = Date.now();
+        t.rpcId = t.cmdSentAt;
         setDebug(t, '', false);
-
         t.btnEl.disabled = true;
         t.btnEl.className = 'btn-sending';
-        t.btnEl.textContent = 'ŠALJEM KOMANDU...';
+        t.btnEl.textContent = 'Šaljem komandu…';
+        t.ackTimeout = setTimeout(() => kraj(key, NEPOZNATO, 'btn-fail', 5000), 8000);
 
-        t.brokerTimeout = setTimeout(() => {
-          if (!t.awaitingAck || t.brokerAcked || seq !== t.klikSeq) return;
-          t.awaitingAck = false;
-          clearTargetTimers(t);
-          t.btnEl.disabled = false;
-          t.btnEl.className = 'btn-fail';
-          t.btnEl.textContent = 'NEMA VEZE — POKUŠAJ PONOVO';
-          setDebug(t, 'Klik nije stigao do servera — proverite internet.', false);
-
-          t.resetBtnTimeout = setTimeout(() => {
-            t.resetBtnTimeout = null;
-            setDebug(t, '', false);
-            updateButtonAvailability(key);
-          }, 2500);
-        }, 2500);
-
-        t.wakeTimer = setTimeout(() => {
-          if (!t.awaitingAck || seq !== t.klikSeq) return;
-          t.btnEl.textContent = 'UREĐAJ SE BUDI, SAČEKAJTE...';
-          setDebug(t, 'Uređaj je u režimu štednje — sačekajte trenutak.', true);
-        }, 1500);
-
-        t.ackTimeout = setTimeout(() => {
-          if (!t.awaitingAck || seq !== t.klikSeq) return;
-          t.awaitingAck = false;
-          t.brokerAcked = false;
-          clearTargetTimers(t);
-          t.btnEl.disabled = false;
-          t.btnEl.className = 'btn-sending';
-          t.btnEl.textContent = 'NEMA ODGOVORA — PROVERI VRATA';
-          setDebug(t, 'Proverite da li su vrata krenula pre ponovnog klika.', true);
-
-          t.resetBtnTimeout = setTimeout(() => {
-            t.resetBtnTimeout = null;
-            setDebug(t, '', false);
-            updateButtonAvailability(key);
-          }, 3500);
-        }, 8000);
-
-        client.publish(t.topicCmd, 'on', { qos: 1, retain: false }, (err) => {
-          if (!t.awaitingAck || seq !== t.klikSeq) return;
-          clearTimeout(t.brokerTimeout);
-          t.brokerTimeout = null;
-
-          if (err) {
-            t.awaitingAck = false;
-            clearTargetTimers(t);
-            t.btnEl.disabled = false;
-            t.btnEl.className = 'btn-fail';
-            t.btnEl.textContent = 'NEMA VEZE — POKUŠAJ PONOVO';
-            setDebug(t, 'Greška pri slanju ka serveru.', false);
-            t.resetBtnTimeout = setTimeout(() => {
-              t.resetBtnTimeout = null;
-              setDebug(t, '', false);
-              updateButtonAvailability(key);
-            }, 2500);
-            return;
-          }
-
-          t.brokerAcked = true;
-          const logPayload = JSON.stringify({
-            ko: devInfo.ko,
-            uredjaj: devInfo.uredjaj,
-            izvor: 'mi'
-          });
-          client.publish(t.topicLog, logPayload, { qos: 0, retain: false });
+        const cmd = JSON.stringify({ id: t.rpcId, src: t.src, method: 'Switch.Set', params: { id: 0, on: true } });
+        client.publish(t.topicCmd.split('/command/')[0] + '/rpc', cmd, { qos: 1 }, (err) => {
+          if (err || !t.awaitingAck) return;
+          t.mid = null;
+          t.btnEl.textContent = 'Čekam odgovor releja…';
+          client.publish(t.topicLog, JSON.stringify({ ko: devInfo.ko, uredjaj: devInfo.uredjaj, izvor: 'mi' }), { qos: 0 });
         });
+        t.mid = client.getLastMessageId();
       };
     }
   </script>
