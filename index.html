@@ -193,22 +193,34 @@
   </div>
 
   <script>
-    const NORM_PATH = window.location.pathname.replace(/\/+$/, '') || '/';
+    const NORM_PATH = window.location.pathname.replace(/\/index\.html$/i, '').replace(/\/+$/, '') || '/';
     const TOKEN_KEY = NORM_PATH + '_flespi_token';
     const DEVICE_ID_KEY = NORM_PATH + '_flespi_client_id';
-    const LEGACY_TOKEN_KEY = window.location.pathname + '_flespi_token';
-    const LEGACY_DEVICE_KEY = window.location.pathname + '_flespi_client_id';
 
-    let token = (localStorage.getItem(TOKEN_KEY) || localStorage.getItem(LEGACY_TOKEN_KEY) || '').trim();
-    let lockedDeviceId = (localStorage.getItem(DEVICE_ID_KEY) || localStorage.getItem(LEGACY_DEVICE_KEY) || '').trim();
+    // Migracija ako je ranije sacuvano sa /index.html ili sa / na kraju
+    const legacyPaths = [
+      window.location.pathname,
+      NORM_PATH + '/',
+      NORM_PATH + '/index.html'
+    ];
+    for (let i = 0; i < legacyPaths.length; i++) {
+      const lp = legacyPaths[i];
+      if (!localStorage.getItem(TOKEN_KEY) && localStorage.getItem(lp + '_flespi_token')) {
+        localStorage.setItem(TOKEN_KEY, localStorage.getItem(lp + '_flespi_token'));
+      }
+      if (!localStorage.getItem(DEVICE_ID_KEY) && localStorage.getItem(lp + '_flespi_client_id')) {
+        localStorage.setItem(DEVICE_ID_KEY, localStorage.getItem(lp + '_flespi_client_id'));
+      }
+    }
+
+    let token = (localStorage.getItem(TOKEN_KEY) || '').trim();
 
     if (window.location.hash.length > 1) {
       const hashParams = new URLSearchParams(window.location.hash.substring(1));
-      const urlTok = (hashParams.get('token') || '').trim();
-      if (urlTok) {
-        token = urlTok;
+      const hashToken = (hashParams.get('token') || '').trim();
+      if (hashToken) {
+        token = hashToken;
         localStorage.setItem(TOKEN_KEY, token);
-        localStorage.setItem(LEGACY_TOKEN_KEY, token);
       }
       history.replaceState(null, null, window.location.pathname);
     }
@@ -216,35 +228,13 @@
     const noAccessCard = document.getElementById('noAccessCard');
     const setupCard = document.getElementById('setupCard');
     const controlCard = document.getElementById('controlCard');
+    let lockedDeviceId = (localStorage.getItem(DEVICE_ID_KEY) || '').trim();
 
-    function clearStoredAuth() {
-      localStorage.removeItem(TOKEN_KEY);
-      localStorage.removeItem(LEGACY_TOKEN_KEY);
-      localStorage.removeItem(DEVICE_ID_KEY);
-      localStorage.removeItem(LEGACY_DEVICE_KEY);
-      token = '';
-      lockedDeviceId = '';
-    }
-
-    function persistAuth() {
-      if (token) {
-        localStorage.setItem(TOKEN_KEY, token);
-        localStorage.setItem(LEGACY_TOKEN_KEY, token);
-      }
-      if (lockedDeviceId) {
-        localStorage.setItem(DEVICE_ID_KEY, lockedDeviceId);
-        localStorage.setItem(LEGACY_DEVICE_KEY, lockedDeviceId);
-      }
-    }
-
-    if (!token || token.length < 16) {
-      clearStoredAuth();
+    if (!token) {
       noAccessCard.classList.remove('hidden');
     } else if (!lockedDeviceId) {
-      persistAuth();
       setupCard.classList.remove('hidden');
     } else {
-      persistAuth();
       controlCard.classList.remove('hidden');
       loadMqttLibrary();
     }
@@ -273,15 +263,15 @@
     }
 
     window.registerDevice = function() {
-      const rawUser = document.getElementById('userNameInput').value.trim();
-      const rawDevice = document.getElementById('deviceModelInput').value.trim();
-      const errEl = document.getElementById('setupError');
-
-      if (!token || token.length < 16) {
+      if (!token) {
         setupCard.classList.add('hidden');
         noAccessCard.classList.remove('hidden');
         return;
       }
+
+      const rawUser = document.getElementById('userNameInput').value.trim();
+      const rawDevice = document.getElementById('deviceModelInput').value.trim();
+      const errEl = document.getElementById('setupError');
 
       const cleanUser = sanitizeText(rawUser);
       const cleanDevice = sanitizeText(rawDevice);
@@ -305,7 +295,7 @@
 
       const rand = Math.random().toString(36).substring(2, 6);
       lockedDeviceId = cleanUser + '-' + cleanDevice + '-' + os + '-' + rand;
-      persistAuth();
+      localStorage.setItem(DEVICE_ID_KEY, lockedDeviceId);
 
       setupCard.classList.add('hidden');
       controlCard.classList.remove('hidden');
@@ -338,7 +328,7 @@
       connEl.textContent = 'Server: Povezivanje...';
 
       let serverOk = false;
-      let subscribedAt = 0;
+      let connectedAt = 0;
       const devInfo = parseDeviceInfo(lockedDeviceId);
 
       const targets = {
@@ -492,6 +482,7 @@
           return;
         }
         serverOk = true;
+        connectedAt = Date.now();
         connEl.textContent = 'Server: Online';
         connEl.className = 'status-badge connected';
         Object.values(targets).forEach((t) => {
@@ -500,11 +491,7 @@
         });
         updateAllButtons();
         client.subscribe(allTopics, { qos: 0 }, (err) => {
-          if (err) {
-            setDebug(targets.nasa, 'Greška pretplate: ' + err.message, false);
-          } else {
-            subscribedAt = Date.now();
-          }
+          if (err) setDebug(targets.nasa, 'Greška pretplate: ' + err.message, false);
         });
       });
 
@@ -512,13 +499,12 @@
       client.on('close', () => setDisconnectedState('Server: Offline'));
 
       client.on('error', (err) => {
-        const msg = err ? String(err.message || '') : '';
-        if (/not authorized|bad username|connack.*4|connack.*5/i.test(msg)) {
-          try { client.end(true); } catch (e) {}
-          clearStoredAuth();
+        const msg = err && err.message ? err.message : '';
+        if (/not authorized|bad user name|identifier rejected/i.test(msg)) {
+          localStorage.removeItem(TOKEN_KEY);
           controlCard.classList.add('hidden');
-          setupCard.classList.add('hidden');
           noAccessCard.classList.remove('hidden');
+          try { client.end(true); } catch (e) {}
           return;
         }
         setDisconnectedState('Greška konekcije');
@@ -583,7 +569,7 @@
           }
 
           let currentOutput = null;
-          let isRpcTrigger = false;
+          let isLiveEvent = false;
 
           if (topic === t.topicStatus) {
             try {
@@ -597,30 +583,36 @@
               const rpc = JSON.parse(payload);
               if (rpc.method === 'NotifyStatus' && rpc.params && rpc.params['switch:0'] && typeof rpc.params['switch:0'].output === 'boolean') {
                 currentOutput = rpc.params['switch:0'].output;
-                isRpcTrigger = (currentOutput === true);
+                isLiveEvent = true;
               }
             } catch (e) {}
           }
 
           if (currentOutput === null) return;
 
-          if (isRetained || subscribedAt === 0 || (now - subscribedAt) < 1500) {
+          if (isRetained) {
             t.lastOutput = currentOutput;
             return;
           }
 
-          const prevOutput = t.lastOutput;
+          if (now - connectedAt < 1200) {
+            t.lastOutput = currentOutput;
+            return;
+          }
+
+          const wasOutput = t.lastOutput;
           t.lastOutput = currentOutput;
 
-          const risingEdge = (currentOutput === true) && (prevOutput === false || (prevOutput === null && isRpcTrigger));
-          if (!risingEdge) return;
+          const risingEdge = currentOutput === true && (wasOutput === false || (wasOutput === null && isLiveEvent));
 
-          if (t.awaitingAck) {
-            if (t.brokerAcked && (now - t.cmdSentAt) >= 120) {
-              potvrdiPrijem(key, t.klikSeq);
+          if (risingEdge) {
+            if (t.awaitingAck) {
+              if (t.brokerAcked && (now - t.cmdSentAt) >= 80) {
+                potvrdiPrijem(key, t.klikSeq);
+              }
+            } else {
+              prikaziEksterniPokret(key);
             }
-          } else {
-            prikaziEksterniPokret(key);
           }
         });
       });
@@ -641,8 +633,8 @@
         t.resetBtnTimeout = null;
         t.awaitingAck = true;
         t.brokerAcked = false;
-        t.cmdSentAt = Date.now();
         t.lastOutput = false;
+        t.cmdSentAt = Date.now();
         setDebug(t, '', false);
 
         t.btnEl.disabled = true;
