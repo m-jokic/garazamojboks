@@ -201,14 +201,14 @@
 
     let token = (localStorage.getItem(TOKEN_KEY) || localStorage.getItem(LEGACY_TOKEN_KEY) || '').trim();
     let lockedDeviceId = (localStorage.getItem(DEVICE_ID_KEY) || localStorage.getItem(LEGACY_DEVICE_KEY) || '').trim();
-    let hasHashToken = false;
 
     if (window.location.hash.length > 1) {
       const hashParams = new URLSearchParams(window.location.hash.substring(1));
       const urlTok = (hashParams.get('token') || '').trim();
       if (urlTok) {
         token = urlTok;
-        hasHashToken = true;
+        localStorage.setItem(TOKEN_KEY, token);
+        localStorage.setItem(LEGACY_TOKEN_KEY, token);
       }
       history.replaceState(null, null, window.location.pathname);
     }
@@ -237,51 +237,17 @@
       }
     }
 
-    async function verifyFlespiToken(tok) {
-      if (!tok || tok.length < 16) return false;
-      try {
-        const res = await fetch('https://flespi.io/gw/channels/1499027', {
-          method: 'GET',
-          headers: { 'Authorization': 'FlespiToken ' + tok }
-        });
-        if (res.status === 401 || res.status === 403) return false;
-        return res.ok;
-      } catch (e) {
-        return null;
-      }
-    }
-
-    async function initPage() {
-      if (!token) {
-        clearStoredAuth();
-        noAccessCard.classList.remove('hidden');
-        return;
-      }
-
-      if (!lockedDeviceId && !hasHashToken) {
-        clearStoredAuth();
-        noAccessCard.classList.remove('hidden');
-        return;
-      }
-
-      const valid = await verifyFlespiToken(token);
-      if (valid === false) {
-        clearStoredAuth();
-        noAccessCard.classList.remove('hidden');
-        return;
-      }
-
+    if (!token || token.length < 16) {
+      clearStoredAuth();
+      noAccessCard.classList.remove('hidden');
+    } else if (!lockedDeviceId) {
       persistAuth();
-
-      if (!lockedDeviceId) {
-        setupCard.classList.remove('hidden');
-      } else {
-        controlCard.classList.remove('hidden');
-        loadMqttLibrary();
-      }
+      setupCard.classList.remove('hidden');
+    } else {
+      persistAuth();
+      controlCard.classList.remove('hidden');
+      loadMqttLibrary();
     }
-
-    initPage();
 
     function sanitizeText(str) {
       return str
@@ -311,7 +277,7 @@
       const rawDevice = document.getElementById('deviceModelInput').value.trim();
       const errEl = document.getElementById('setupError');
 
-      if (!token) {
+      if (!token || token.length < 16) {
         setupCard.classList.add('hidden');
         noAccessCard.classList.remove('hidden');
         return;
