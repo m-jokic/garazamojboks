@@ -5,7 +5,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Naša garaža</title>
-  <link rel="apple-touch-icon" href="icon.jpg?v=4">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/jpeg" href="icon.jpg?v=4">
   <style>
     body {
@@ -89,7 +90,7 @@
       margin-bottom: 5px;
       font-weight: 600;
     }
-    input[type="text"] {
+    input[type="text"], input[type="password"] {
       width: 100%;
       box-sizing: border-box;
       padding: 13px;
@@ -101,7 +102,7 @@
       margin-bottom: 15px;
       text-align: center;
     }
-    input[type="text"]:focus {
+    input[type="text"], input[type="password"]:focus {
       outline: none;
       border-color: #2563eb;
     }
@@ -151,10 +152,11 @@
 <body>
 
   <div id="noAccessCard" class="card standalone hidden">
-    <div class="card-title" style="color: #ff758f;">Nemate pravo pristupa</div>
-    <div class="hint-text" style="margin-bottom: 0;">
-      Pristup je dozvoljen isključivo putem validnog pozivnog linka.
-    </div>
+    <div class="card-title">Pristup</div>
+    <div class="hint-text">Nalepi Flespi token. Čuva se samo na ovom telefonu.</div>
+    <input type="password" id="tokenInput" placeholder="Flespi token" autocomplete="off">
+    <button onclick="saveToken()">SAČUVAJ TOKEN</button>
+    <div id="tokenError" style="color: #ff758f; font-size: 13px; margin-top: 10px;"></div>
   </div>
 
   <div id="setupCard" class="card standalone hidden">
@@ -189,24 +191,29 @@
       <div class="badges">
         <div id="connStatus" class="status-badge">Server: Učitavanje...</div>
       </div>
+      <div onclick="clearToken()" style="margin-top:12px; text-align:center; font-size:13px; text-decoration:underline; opacity:.7; cursor:pointer;">Obriši token</div>
     </div>
   </div>
 
   <script>
     const NORM_PATH = window.location.pathname.replace(/\/index\.html$/i, '').replace(/\/+$/, '') || '/';
-    const TOKEN_KEY = NORM_PATH + '_flespi_token';
+    const TOKEN_KEY = 'flespi_garaza_token'; // isti kao na beacon strani
+    const OLD_TOKEN_KEY = NORM_PATH + '_flespi_token';
     const DEVICE_ID_KEY = NORM_PATH + '_flespi_client_id';
 
     // Migracija ako je ranije sacuvano sa /index.html ili sa / na kraju
     const legacyPaths = [
+      NORM_PATH,
       window.location.pathname,
       NORM_PATH + '/',
       NORM_PATH + '/index.html'
     ];
     for (let i = 0; i < legacyPaths.length; i++) {
       const lp = legacyPaths[i];
-      if (!localStorage.getItem(TOKEN_KEY) && localStorage.getItem(lp + '_flespi_token')) {
-        localStorage.setItem(TOKEN_KEY, localStorage.getItem(lp + '_flespi_token'));
+      const stari = localStorage.getItem(lp + '_flespi_token');
+      if (stari) {
+        if (!localStorage.getItem(TOKEN_KEY)) localStorage.setItem(TOKEN_KEY, stari);
+        localStorage.removeItem(lp + '_flespi_token');
       }
       if (!localStorage.getItem(DEVICE_ID_KEY) && localStorage.getItem(lp + '_flespi_client_id')) {
         localStorage.setItem(DEVICE_ID_KEY, localStorage.getItem(lp + '_flespi_client_id'));
@@ -215,15 +222,20 @@
 
     let token = (localStorage.getItem(TOKEN_KEY) || '').trim();
 
-    if (window.location.hash.length > 1) {
-      const hashParams = new URLSearchParams(window.location.hash.substring(1));
-      const hashToken = (hashParams.get('token') || '').trim();
-      if (hashToken) {
-        token = hashToken;
-        localStorage.setItem(TOKEN_KEY, token);
-      }
-      history.replaceState(null, null, window.location.pathname);
-    }
+    // token se više ne prima iz linka; ako ga stari link ima, samo ga skloni iz adrese
+    if (window.location.hash) history.replaceState(null, null, window.location.pathname);
+
+    window.saveToken = function () {
+      const v = document.getElementById('tokenInput').value.trim().replace(/^FlespiToken\s+/i, '');
+      if (!v) { document.getElementById('tokenError').textContent = 'Nalepi token.'; return; }
+      localStorage.setItem(TOKEN_KEY, v);
+      location.reload();
+    };
+    window.clearToken = function () {
+      if (!confirm('Obrisati token sa ovog telefona?')) return;
+      localStorage.removeItem(TOKEN_KEY);
+      location.reload();
+    };
 
     const noAccessCard = document.getElementById('noAccessCard');
     const setupCard = document.getElementById('setupCard');
@@ -492,6 +504,7 @@
           localStorage.removeItem(TOKEN_KEY);
           controlCard.classList.add('hidden');
           noAccessCard.classList.remove('hidden');
+          document.getElementById('tokenError').textContent = 'Token nije prihvaćen. Nalepi važeći.';
           try { client.end(true); } catch (e) {}
           return;
         }
