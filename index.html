@@ -148,6 +148,51 @@
     }
     .hidden { display: none; }
   </style>
+  <style>
+    html[data-tema="tamna"] body { background-color:#0f172a; color:#f1f5f9; }
+    html[data-tema="tamna"] .card { background:#1e293b; }
+    html[data-tema="tamna"] input, html[data-tema="tamna"] .dev-item { background:#0f172a; border-color:#334155; }
+    html[data-tema="tamna"] .links-row, html[data-tema="tamna"] .section-sep { border-color:#334155; }
+    html[data-tema="tamna"] button:disabled { background-color:#334155; color:#94a3b8; }
+    html[data-tema="tamna"] .status-badge:not(.connected):not(.error), html[data-tema="tamna"] .sub-info, html[data-tema="tamna"] .sub-status:not(.connected):not(.error), html[data-tema="tamna"] .link-btn { color:#94a3b8; }
+    html[data-tema="svetla"] body { background-color:#e8ebef; color:#111827; }
+    html[data-tema="svetla"] .card { background:#ffffff; box-shadow:0 8px 24px rgba(0,0,0,0.12); }
+    html[data-tema="svetla"] .stan-title, html[data-tema="svetla"] .stan-title.shared { color:#1d4ed8; }
+    html[data-tema="svetla"] .acc-name, html[data-tema="svetla"] label { color:#374151; }
+    html[data-tema="svetla"] .sub-info, html[data-tema="svetla"] .hint-text, html[data-tema="svetla"] .link-btn, html[data-tema="svetla"] .eye-btn, html[data-tema="svetla"] .status-badge, html[data-tema="svetla"] .sub-status { color:#4b5563; }
+    html[data-tema="svetla"] .connected { color:#15803d; }
+    html[data-tema="svetla"] .error, html[data-tema="svetla"] .err-text, html[data-tema="svetla"] .debug-msg { color:#b91c1c; }
+    html[data-tema="svetla"] .warn-text, html[data-tema="svetla"] .debug-msg.warn { color:#92400e; }
+    html[data-tema="svetla"] input { background:#f9fafb; color:#111827; border-color:#cbd5e1; }
+    html[data-tema="svetla"] .dev-item { background:#f1f5f9; }
+    html[data-tema="svetla"] .dev-admin-btn { background:#475569; }
+    html[data-tema="svetla"] .links-row, html[data-tema="svetla"] .section-sep { border-color:#e5e7eb; }
+    html[data-tema="svetla"] button { background-color:#1d4ed8; }
+    html[data-tema="svetla"] button.eye-btn { background:none; }
+    html[data-tema="svetla"] button.dev-del { background:#dc2626; }
+    html[data-tema="svetla"] button.dev-admin-btn { background:#475569; }
+    html[data-tema="svetla"] button:disabled { background-color:#d1d5db; color:#4b5563; }
+    .tema-red { margin-top:14px; font-size:12px; opacity:.85; }
+    .tema-red select { font-size:13px; padding:5px 8px; border-radius:8px; border:1px solid #64748b; background:transparent; color:inherit; }
+    .tema-red option { color:#111827; background:#ffffff; }
+  </style>
+  <script>
+    // Tema: "auto" prati telefon, ili "svetla" / "tamna"
+    (function () {
+      const mq = window.matchMedia ? matchMedia('(prefers-color-scheme: light)') : null;
+      const izbor = () => { try { return localStorage.getItem('garaza_tema') || 'auto'; } catch (e) { return 'auto'; } };
+      const primeni = () => {
+        const t = izbor() === 'auto' ? (mq && mq.matches ? 'svetla' : 'tamna') : izbor();
+        document.documentElement.dataset.tema = t;
+        const meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.content = t === 'svetla' ? '#e8ebef' : '#0f172a';
+      };
+      window.postaviTemu = v => { try { localStorage.setItem('garaza_tema', v); } catch (e) {} primeni(); };
+      if (mq && mq.addEventListener) mq.addEventListener('change', primeni);
+      primeni();
+      document.addEventListener('DOMContentLoaded', () => { const s = document.getElementById('temaIzbor'); if (s) s.value = izbor(); });
+    })();
+  </script>
 </head>
 <body>
 
@@ -190,6 +235,13 @@
     <div class="card server-card">
       <div class="badges">
         <div id="connStatus" class="status-badge">Server: Učitavanje...</div>
+      </div>
+      <div class="tema-red">Tema:
+        <select id="temaIzbor" onchange="postaviTemu(this.value)" aria-label="Tema">
+          <option value="auto">Kao telefon</option>
+          <option value="svetla">Svetla</option>
+          <option value="tamna">Tamna</option>
+        </select>
       </div>
       <div onclick="clearToken()" style="margin-top:12px; text-align:center; font-size:13px; text-decoration:underline; opacity:.7; cursor:pointer;">Obriši token</div>
     </div>
