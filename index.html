@@ -507,7 +507,7 @@
       const client = mqtt.connect('wss://mqtt.flespi.io', {
         username: token,
         password: '',
-        clientId: lockedDeviceId,
+        clientId: lockedDeviceId + '-' + Math.random().toString(16).slice(2, 6),
         clean: true,
         connectTimeout: 8000,
         reconnectPeriod: 1500,
