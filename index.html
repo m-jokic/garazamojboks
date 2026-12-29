@@ -293,7 +293,7 @@
         return;
       }
       if (cleanDevice.length < 2) {
-        errEl.textContent = 'Upišite naziv uređaja (najmanje 2 karaktera).';
+        errEl.textContent = 'Upišite naziv uređaja (najmanje 2 znaka).';
         return;
       }
 
@@ -444,8 +444,8 @@
         t.btnEl.textContent = tekst;
         t.resetBtnTimeout = setTimeout(() => { t.resetBtnTimeout = null; updateButtonAvailability(key); }, ms);
       }
-      const NEPOZNATO = 'Nepoznato, pogledaj vrata pre novog klika';
-      const NIJE = 'Nije poslato, pokušaj ponovo';
+      const NEPOZNATO = 'Nepoznato, pogledajte vrata pre novog klika';
+      const NIJE = 'Nije poslato, pokušajte ponovo';
 
       function prikaziEksterniPokret(key) {
         if (targets[key].awaitingAck || targets[key].resetBtnTimeout) return;
