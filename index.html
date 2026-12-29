@@ -180,7 +180,7 @@
     // Tema: "auto" prati telefon, ili "svetla" / "tamna"
     (function () {
       const mq = window.matchMedia ? matchMedia('(prefers-color-scheme: light)') : null;
-      const izbor = () => { try { return localStorage.getItem('garaza_tema') || 'auto'; } catch (e) { return 'auto'; } };
+      const izbor = () => { try { return localStorage.getItem('garaza_tema') || 'tamna'; } catch (e) { return 'tamna'; } };
       const primeni = () => {
         const t = izbor() === 'auto' ? (mq && mq.matches ? 'svetla' : 'tamna') : izbor();
         document.documentElement.dataset.tema = t;
